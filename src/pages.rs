@@ -1,0 +1,241 @@
+//! Built-in pages (new tab, history, bookmarks, settings) served through the
+//! custom `rushrome://` protocol.
+
+use crate::store::{Store, ENGINES};
+use serde_json::json;
+use std::{
+    borrow::Cow,
+    sync::{Arc, Mutex},
+};
+use wry::http::{Request, Response};
+
+pub const SCHEME: &str = "rushrome";
+
+/// URL that loads a built-in page in a webview.
+/// On Windows/Android, wry exposes custom protocols as `http://<scheme>.<host>/`.
+pub fn internal_url(page: &str) -> String {
+    if cfg!(any(target_os = "windows", target_os = "android")) {
+        format!("http://{SCHEME}.{page}/")
+    } else {
+        format!("{SCHEME}://{page}")
+    }
+}
+
+/// If `url` is a built-in page, returns its name ("history", "newtab", ...).
+pub fn page_of(url: &str) -> Option<String> {
+    let rest = url
+        .strip_prefix(&format!("{SCHEME}://"))
+        .or_else(|| url.strip_prefix(&format!("http://{SCHEME}.")))
+        .or_else(|| url.strip_prefix(&format!("https://{SCHEME}.")))?;
+    let name: String = rest
+        .chars()
+        .take_while(|c| c.is_ascii_alphanumeric() || *c == '-')
+        .collect();
+    (!name.is_empty()).then_some(name)
+}
+
+/// Address-bar text for a URL: built-in pages show as `rushrome://name`,
+/// and the new tab page shows an empty bar.
+pub fn display_url(url: &str) -> String {
+    match page_of(url) {
+        Some(p) if p == "newtab" => String::new(),
+        Some(p) => format!("{SCHEME}://{p}"),
+        None => url.to_string(),
+    }
+}
+
+pub fn serve(store: &Arc<Mutex<Store>>, req: Request<Vec<u8>>) -> Response<Cow<'static, [u8]>> {
+    let page = page_of(&req.uri().to_string()).unwrap_or_default();
+    let store = store.lock().unwrap();
+    let dark = match store.settings.theme.as_str() {
+        "dark" => "dark",
+        "light" => "light",
+        _ => "system",
+    };
+    let (title, data, body) = match page.as_str() {
+        "newtab" => (
+            "New Tab",
+            json!({
+                "engine": store.engine().name,
+                "bookmarks": store.bookmarks.iter().rev().take(12).collect::<Vec<_>>(),
+            }),
+            NEWTAB,
+        ),
+        "history" => (
+            "History",
+            json!({ "history": store.history.iter().rev().collect::<Vec<_>>() }),
+            HISTORY,
+        ),
+        "bookmarks" => (
+            "Bookmarks",
+            json!({ "bookmarks": store.bookmarks.iter().rev().collect::<Vec<_>>() }),
+            BOOKMARKS,
+        ),
+        "settings" => (
+            "Settings",
+            json!({
+                "engine": store.settings.search_engine,
+                "theme": store.settings.theme,
+                "engines": ENGINES.iter().map(|e| json!({"key": e.key, "name": e.name})).collect::<Vec<_>>(),
+            }),
+            SETTINGS,
+        ),
+        _ => ("Not found", json!({}), NOT_FOUND),
+    };
+    drop(store);
+
+    // `</` must not appear raw inside the inline <script>.
+    let data = data.to_string().replace("</", "<\\/");
+    let html = format!(
+        r#"<!DOCTYPE html><html class="theme-{dark}"><head><meta charset="utf-8"><title>{title}</title>
+<meta name="viewport" content="width=device-width,initial-scale=1"><style>{CSS}</style></head>
+<body><script>const DATA = {data};
+const post = (type, d = {{}}) => window.ipc.postMessage(JSON.stringify({{type, ...d}}));
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}}[c]));
+const host = u => {{ try {{ return new URL(u).host }} catch {{ return u }} }};
+const icon = u => {{ try {{ return new URL(u).origin + '/favicon.ico' }} catch {{ return '' }} }};
+</script>{body}</body></html>"#
+    );
+    Response::builder()
+        .header("Content-Type", "text/html; charset=utf-8")
+        .body(Cow::Owned(html.into_bytes()))
+        .unwrap()
+}
+
+const CSS: &str = r#"
+:root { --bg:#ffffff; --fg:#1f1f1f; --muted:#5f6368; --card:#f1f3f4; --line:#e3e3e3; --accent:#1a73e8; --hover:#e8eaed; }
+@media (prefers-color-scheme: dark) { html.theme-system { --bg:#202124; --fg:#e8eaed; --muted:#9aa0a6; --card:#2d2e31; --line:#3c4043; --accent:#8ab4f8; --hover:#35363a; } }
+html.theme-dark { --bg:#202124; --fg:#e8eaed; --muted:#9aa0a6; --card:#2d2e31; --line:#3c4043; --accent:#8ab4f8; --hover:#35363a; }
+* { box-sizing:border-box; }
+body { margin:0; font:14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background:var(--bg); color:var(--fg); }
+main { max-width:860px; margin:0 auto; padding:40px 24px; }
+h1 { font-size:24px; font-weight:500; margin:0 0 20px; display:flex; align-items:center; justify-content:space-between; gap:12px; }
+h2 { font-size:13px; font-weight:600; color:var(--muted); margin:28px 0 8px; text-transform:uppercase; letter-spacing:.04em; }
+a { color:inherit; text-decoration:none; }
+button { font:inherit; color:var(--accent); background:transparent; border:1px solid var(--line); border-radius:18px; padding:6px 14px; cursor:pointer; }
+button:hover { background:var(--hover); }
+input[type=search], input[type=text] { font:inherit; color:var(--fg); background:var(--card); border:1px solid transparent; border-radius:24px; padding:10px 18px; outline:none; width:100%; }
+input:focus { border-color:var(--accent); background:var(--bg); }
+.list { border:1px solid var(--line); border-radius:12px; overflow:hidden; }
+.row { display:flex; align-items:center; gap:12px; padding:8px 14px; border-top:1px solid var(--line); }
+.row:first-child { border-top:0; }
+.row:hover { background:var(--hover); }
+.row .time { color:var(--muted); font-size:12px; width:64px; flex:none; }
+.row img, .fav { width:16px; height:16px; flex:none; border-radius:3px; }
+.row .main { flex:1; min-width:0; display:flex; gap:10px; align-items:baseline; }
+.row .t { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.row .h { color:var(--muted); font-size:12px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.x { border:0; border-radius:50%; width:28px; height:28px; padding:0; color:var(--muted); visibility:hidden; }
+.row:hover .x { visibility:visible; }
+.empty { color:var(--muted); padding:40px 0; text-align:center; }
+.opt { display:flex; align-items:center; gap:10px; padding:10px 14px; border-top:1px solid var(--line); cursor:pointer; }
+.opt:first-child { border-top:0; }
+.opt:hover { background:var(--hover); }
+"#;
+
+const NEWTAB: &str = r#"
+<style>
+ main { padding-top:16vh; text-align:center; }
+ .logo { font-size:56px; font-weight:600; letter-spacing:-2px; margin-bottom:28px; }
+ .logo span:nth-child(1){color:#4285f4} .logo span:nth-child(2){color:#ea4335} .logo span:nth-child(3){color:#fbbc05} .logo span:nth-child(4){color:#34a853}
+ form { max-width:580px; margin:0 auto; }
+ form input { padding:14px 22px; font-size:16px; box-shadow:0 1px 6px rgba(0,0,0,.08); }
+ .tiles { display:flex; flex-wrap:wrap; justify-content:center; gap:8px; max-width:640px; margin:40px auto 0; }
+ .tile { width:104px; padding:14px 6px 10px; border-radius:12px; display:flex; flex-direction:column; align-items:center; gap:8px; }
+ .tile:hover { background:var(--hover); }
+ .tile .ic { width:48px; height:48px; border-radius:50%; background:var(--card); display:grid; place-items:center; }
+ .tile .ic img { width:24px; height:24px; }
+ .tile .n { font-size:12px; width:100%; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+</style>
+<main>
+ <div class="logo"><span>R</span><span>u</span><span>s</span><span>h</span>rome</div>
+ <form id="f"><input id="q" type="search" autocomplete="off"></form>
+ <div class="tiles" id="tiles"></div>
+</main>
+<script>
+ q.placeholder = 'Search ' + DATA.engine + ' or type a URL';
+ f.onsubmit = e => { e.preventDefault(); if (q.value.trim()) post('search', {q: q.value}); };
+ tiles.innerHTML = DATA.bookmarks.map(b => `<a class="tile" href="${esc(b.url)}" title="${esc(b.title)}">
+   <div class="ic"><img src="${esc(icon(b.url))}" onerror="this.replaceWith(document.createTextNode('${esc(host(b.url)[0]||'?').toUpperCase()}'))"></div>
+   <div class="n">${esc(b.title || host(b.url))}</div></a>`).join('');
+</script>
+"#;
+
+const HISTORY: &str = r#"
+<main>
+ <h1>History <button id="clear">Clear browsing data</button></h1>
+ <input id="filter" type="search" placeholder="Search history" autocomplete="off">
+ <div id="out"></div>
+</main>
+<script>
+ const fmtDay = d => {
+   const today = new Date(); today.setHours(0,0,0,0);
+   const diff = Math.round((today - new Date(d).setHours(0,0,0,0)) / 864e5);
+   const s = d.toLocaleDateString(undefined, {weekday:'long', month:'long', day:'numeric', year:'numeric'});
+   return diff === 0 ? 'Today - ' + s : diff === 1 ? 'Yesterday - ' + s : s;
+ };
+ function draw() {
+   const f = filter.value.toLowerCase();
+   const items = DATA.history.filter(h => !f || h.url.toLowerCase().includes(f) || (h.title||'').toLowerCase().includes(f));
+   if (!items.length) { out.innerHTML = '<div class="empty">' + (f ? 'No results' : 'Your browsing history will appear here') + '</div>'; return; }
+   let html = '', day = null;
+   for (const h of items) {
+     const d = new Date(h.visited_at * 1000), k = d.toDateString();
+     if (k !== day) { if (day) html += '</div>'; day = k; html += `<h2>${esc(fmtDay(d))}</h2><div class="list">`; }
+     html += `<div class="row"><span class="time">${d.toLocaleTimeString(undefined,{hour:'numeric',minute:'2-digit'})}</span>
+       <img src="${esc(icon(h.url))}" onerror="this.style.visibility='hidden'">
+       <a class="main" href="${esc(h.url)}"><span class="t">${esc(h.title || h.url)}</span><span class="h">${esc(host(h.url))}</span></a>
+       <button class="x" title="Remove" data-u="${esc(h.url)}" data-t="${h.visited_at}">✕</button></div>`;
+   }
+   out.innerHTML = html + '</div>';
+ }
+ out.onclick = e => { const b = e.target.closest('.x'); if (b) post('deleteHistory', {url: b.dataset.u, visited_at: +b.dataset.t}); };
+ clear.onclick = () => { if (confirm('Clear all browsing history?')) post('clearHistory'); };
+ filter.oninput = draw; draw();
+</script>
+"#;
+
+const BOOKMARKS: &str = r#"
+<main>
+ <h1>Bookmarks</h1>
+ <input id="filter" type="search" placeholder="Search bookmarks" autocomplete="off">
+ <h2>All bookmarks</h2>
+ <div id="out"></div>
+</main>
+<script>
+ function draw() {
+   const f = filter.value.toLowerCase();
+   const items = DATA.bookmarks.filter(b => !f || b.url.toLowerCase().includes(f) || b.title.toLowerCase().includes(f));
+   out.innerHTML = !items.length ? '<div class="empty">' + (f ? 'No results' : 'Click the ☆ in the address bar to bookmark a page') + '</div>'
+     : '<div class="list">' + items.map(b => `<div class="row">
+       <img src="${esc(icon(b.url))}" onerror="this.style.visibility='hidden'">
+       <a class="main" href="${esc(b.url)}"><span class="t">${esc(b.title)}</span><span class="h">${esc(b.url)}</span></a>
+       <button class="x" title="Delete" data-u="${esc(b.url)}">✕</button></div>`).join('') + '</div>';
+ }
+ out.onclick = e => { const b = e.target.closest('.x'); if (b) post('removeBookmark', {url: b.dataset.u}); };
+ filter.oninput = draw; draw();
+</script>
+"#;
+
+const SETTINGS: &str = r#"
+<main>
+ <h1>Settings</h1>
+ <h2>Search engine</h2>
+ <div class="list" id="engines"></div>
+ <h2>Appearance</h2>
+ <div class="list" id="themes"></div>
+ <h2>Privacy</h2>
+ <div class="list"><div class="opt" id="clear">Clear browsing history</div></div>
+</main>
+<script>
+ engines.innerHTML = DATA.engines.map(e => `<label class="opt"><input type="radio" name="e" value="${e.key}" ${e.key===DATA.engine?'checked':''}> ${esc(e.name)}</label>`).join('');
+ themes.innerHTML = [['system','Use system setting'],['light','Light'],['dark','Dark']].map(([k,n]) =>
+   `<label class="opt"><input type="radio" name="t" value="${k}" ${k===DATA.theme?'checked':''}> ${n}</label>`).join('');
+ engines.onchange = e => post('setEngine', {key: e.target.value});
+ themes.onchange = e => post('setTheme', {value: e.target.value});
+ clear.onclick = () => { if (confirm('Clear all browsing history?')) post('clearHistory'); };
+</script>
+"#;
+
+const NOT_FOUND: &str = r#"<main><h1>Page not found</h1><p>Try <a style="color:var(--accent)" href="rushrome://history">history</a>,
+<a style="color:var(--accent)" href="rushrome://bookmarks">bookmarks</a> or <a style="color:var(--accent)" href="rushrome://settings">settings</a>.</p></main>"#;
