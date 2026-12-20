@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.Rushrome" parent="Theme.AppCompat.DayNight.NoActionBar">
+        <item name="colorPrimary">#E4257D</item>
+        <item name="colorAccent">#FF5E3A</item>
+    </style>
+</resources>

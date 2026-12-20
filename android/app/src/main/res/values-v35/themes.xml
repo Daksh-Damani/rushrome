@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Keep the page out from under the status and gesture bars on Android 15+,
+         so the bottom toolbar stays tappable. -->
+    <style name="Theme.Rushrome" parent="Theme.AppCompat.DayNight.NoActionBar">
+        <item name="colorPrimary">#E4257D</item>
+        <item name="colorAccent">#FF5E3A</item>
+        <item name="android:windowOptOutEdgeToEdgeEnforcement">true</item>
+    </style>
+</resources>

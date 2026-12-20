@@ -1,1 +1,8 @@
 /target
+/dist
+/android/.gradle
+/android/build
+/android/app/build
+/android/local.properties
+/android/app/src/main/jniLibs
+/android/app/src/main/kotlin/com/rushrome/browser/generated

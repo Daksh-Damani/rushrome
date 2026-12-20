@@ -25,6 +25,25 @@ pub struct Bookmark {
 }
 
 #[derive(Serialize, Deserialize, Clone)]
+pub struct Download {
+    pub id: u64,
+    pub url: String,
+    pub path: String,
+    /// "active", "done" or "failed".
+    pub state: String,
+    pub started_at: u64,
+}
+
+impl Download {
+    pub fn file_name(&self) -> String {
+        std::path::Path::new(&self.path)
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| self.url.clone())
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone)]
 #[serde(default)]
 pub struct Settings {
     /// Key into [`ENGINES`].
@@ -60,6 +79,10 @@ pub struct Store {
     pub history: Vec<HistoryEntry>,
     pub bookmarks: Vec<Bookmark>,
     pub settings: Settings,
+    pub downloads: Vec<Download>,
+    /// Android only (not persisted): open tabs as (title, url), and the active index.
+    pub session_tabs: Vec<(String, String)>,
+    pub session_active: usize,
     dir: Option<PathBuf>,
 }
 
@@ -72,7 +95,12 @@ pub fn now() -> u64 {
 
 impl Store {
     pub fn load() -> Self {
-        let dir = dirs::data_dir().map(|d| d.join("rushrome"));
+        // Android has no XDG-style data dir; use the app's private storage.
+        let dir = if cfg!(target_os = "android") {
+            Some(PathBuf::from("/data/data/com.rushrome.browser/files"))
+        } else {
+            dirs::data_dir().map(|d| d.join("rushrome"))
+        };
         if let Some(d) = &dir {
             let _ = fs::create_dir_all(d);
         }
@@ -80,10 +108,18 @@ impl Store {
         fn parse<T: DeserializeOwned + Default>(s: Option<String>) -> T {
             s.and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
         }
+        let mut downloads: Vec<Download> = parse(read("downloads.json"));
+        // Anything still "active" was interrupted when the app last quit.
+        for d in downloads.iter_mut().filter(|d| d.state == "active") {
+            d.state = "failed".into();
+        }
         Self {
             history: parse(read("history.json")),
             bookmarks: parse(read("bookmarks.json")),
             settings: parse(read("settings.json")),
+            downloads,
+            session_tabs: Vec::new(),
+            session_active: 0,
             dir,
         }
     }
@@ -106,6 +142,50 @@ impl Store {
     }
     pub fn save_settings(&self) {
         self.write("settings.json", &self.settings);
+    }
+    pub fn save_downloads(&self) {
+        self.write("downloads.json", &self.downloads);
+    }
+
+    #[cfg(not(target_os = "android"))] // Android downloads go through DownloadManager
+    pub fn start_download(&mut self, url: &str, path: &str) -> u64 {
+        let id = self.downloads.iter().map(|d| d.id).max().unwrap_or(0) + 1;
+        self.downloads.push(Download {
+            id,
+            url: url.to_string(),
+            path: path.to_string(),
+            state: "active".into(),
+            started_at: now(),
+        });
+        self.save_downloads();
+        id
+    }
+
+    #[cfg(not(target_os = "android"))] // Android downloads go through DownloadManager
+    /// Marks the most recent active download of `url` finished; returns its file name.
+    pub fn finish_download(&mut self, url: &str, path: Option<String>, ok: bool) -> Option<String> {
+        let d = self
+            .downloads
+            .iter_mut()
+            .rev()
+            .find(|d| d.url == url && d.state == "active")?;
+        d.state = if ok { "done" } else { "failed" }.into();
+        if let Some(p) = path.filter(|p| !p.is_empty()) {
+            d.path = p;
+        }
+        let name = d.file_name();
+        self.save_downloads();
+        Some(name)
+    }
+
+    #[cfg(not(target_os = "android"))] // Android downloads go through DownloadManager
+    pub fn active_downloads(&self) -> usize {
+        self.downloads.iter().filter(|d| d.state == "active").count()
+    }
+
+    pub fn clear_downloads(&mut self) {
+        self.downloads.retain(|d| d.state == "active");
+        self.save_downloads();
     }
 
     pub fn engine(&self) -> &'static Engine {

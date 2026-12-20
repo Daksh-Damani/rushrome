@@ -1,0 +1,81 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  desktop:
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macOS (Apple Silicon)
+            os: macos-latest
+          - name: Windows x64
+            os: windows-latest
+          - name: Linux x64
+            os: ubuntu-22.04
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Install WebKitGTK
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev
+      - name: Build (macOS app bundle)
+        if: runner.os == 'macOS'
+        run: |
+          scripts/bundle-macos.sh
+          cd dist && zip -qry Rushrome-macos.zip Rushrome.app
+      - name: Build
+        if: runner.os != 'macOS'
+        run: cargo build --release
+      - name: Package (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          mkdir -p dist/rushrome
+          cp target/release/rushrome dist/rushrome/
+          cp assets/icons/icon-256.png dist/rushrome/rushrome.png
+          cp packaging/rushrome.desktop dist/rushrome/
+          tar -C dist -czf dist/rushrome-linux-x64.tar.gz rushrome
+      - name: Package (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: mkdir -p dist && cp target/release/rushrome.exe dist/rushrome-windows-x64.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rushrome-${{ runner.os }}
+          path: |
+            dist/*.zip
+            dist/*.tar.gz
+            dist/*.exe
+
+  android:
+    name: Android
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,x86_64-linux-android
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: Build APKs
+        run: NDK_HOME="$ANDROID_NDK_LATEST_HOME" scripts/build-android.sh release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rushrome-android
+          path: android/app/build/outputs/apk/release/*.apk

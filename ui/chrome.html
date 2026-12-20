@@ -62,6 +62,16 @@
   .bm img { width: 14px; height: 14px; border-radius: 2px; }
   .bm span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   #bar .hint { color: var(--muted); padding-left: 4px; }
+  #dl { position: relative; }
+  #dl[hidden] { display: none; }
+  #dl .badge { position: absolute; right: 5px; top: 5px; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); display: none; animation: pulse 1.2s ease-in-out infinite; }
+  #dl.busy .badge { display: block; }
+  @keyframes pulse { 50% { opacity: .3; } }
+  #toast { position: fixed; right: 12px; top: 83px; height: 26px; line-height: 26px; padding: 0 14px; border-radius: 13px; max-width: 50%;
+           background: var(--fg); color: var(--tab-active); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+           opacity: 0; transform: translateY(-4px); transition: opacity .2s, transform .2s; pointer-events: none; }
+  #toast.on { opacity: 1; transform: none; }
+  #omni.open { border-radius: 17px 17px 0 0; }
 </style>
 </head>
 <body>
@@ -84,18 +94,24 @@
     <button class="ib" id="theme" title="Toggle dark / light mode"></button>
     <button class="ib" id="history" title="History (⌘Y)"><svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5M12 7v5l3 2"/></svg></button>
     <button class="ib" id="bookmarks" title="Bookmarks (⌥⌘B)"><svg viewBox="0 0 24 24"><path d="M6 3h12v18l-6-4-6 4z"/></svg></button>
+    <button class="ib" id="dl" title="Downloads" hidden><svg viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg><span class="badge"></span></button>
     <button class="ib" id="devtools" title="Developer tools (⌥⌘I)"><svg viewBox="0 0 24 24"><path d="m8 7-5 5 5 5M16 7l5 5-5 5M14 4l-4 16"/></svg></button>
     <button class="ib" id="settings" title="Settings (⌘,)"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
     <button class="ib" id="minimize" title="Minimize (⌘M)"><svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button>
   </div>
 
   <div id="bar"></div>
+  <div id="toast"></div>
 
 <script>
 const $ = id => document.getElementById(id);
 const post = (type, d = {}) => window.ipc.postMessage(JSON.stringify({ type, ...d }));
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const favicon = u => { try { const x = new URL(u); return /^https?:$/.test(x.protocol) ? x.origin + '/favicon.ico' : ''; } catch { return ''; } };
+const LOGO_URL = 'data:image/svg+xml;utf8,' + encodeURIComponent(window.__LOGO || '');
+const favicon = u => {
+  if (/^(rushrome:|https?:\/\/rushrome\.)/.test(u)) return LOGO_URL;
+  try { const x = new URL(u); return /^https?:$/.test(x.protocol) ? x.origin + '/favicon.ico' : ''; } catch { return ''; }
+};
 
 const ICON = {
   globe: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg>',
@@ -132,6 +148,9 @@ window.render = s => {
   $('star').classList.toggle('on', s.bookmarked);
   $('star').style.visibility = tab && /^https?:/.test(u) ? 'visible' : 'hidden';
   $('url').placeholder = 'Search ' + s.engine + ' or type a URL';
+  $('dl').hidden = !s.hasDownloads;
+  $('dl').classList.toggle('busy', s.downloads > 0);
+  $('dl').title = s.downloads ? `Downloads (${s.downloads} in progress)` : 'Downloads';
 
   $('bar').innerHTML = s.bookmarks.length ? s.bookmarks.map((b, i) => `<button class="bm" data-bm="${i}" title="${esc(b.title)}\n${esc(b.url)}">
       ${favicon(b.url) ? `<img src="${esc(favicon(b.url))}" onerror="this.outerHTML=ICON.globe">` : ICON.globe}<span>${esc(b.title)}</span></button>`).join('')
@@ -139,6 +158,13 @@ window.render = s => {
 };
 
 window.focusOmnibox = () => { const u = $('url'); u.focus(); u.select(); };
+
+let toastTimer;
+window.toast = text => {
+  const t = $('toast');
+  t.textContent = text; t.classList.add('on');
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('on'), 3500);
+};
 
 // Tabs
 $('tabs').addEventListener('mousedown', e => {
@@ -167,6 +193,7 @@ $('history').onclick = () => post('openPage', { page: 'history' });
 $('bookmarks').onclick = () => post('openPage', { page: 'bookmarks' });
 $('settings').onclick = () => post('openPage', { page: 'settings' });
 $('devtools').onclick = () => post('devtools');
+$('dl').onclick = () => post('openPage', { page: 'downloads' });
 $('minimize').onclick = () => post('minimize');
 $('bar').addEventListener('click', e => {
   const b = e.target.closest('[data-bm]');
@@ -177,32 +204,76 @@ $('bar').addEventListener('auxclick', e => {
   if (b && e.button === 1) post('navigate', { input: state.bookmarks[+b.dataset.bm].url, newTab: true });
 });
 
-// Omnibox
+// Omnibox with suggestions
 const url = $('url');
-url.addEventListener('input', () => { editing = true; });
+let sugg = [], sel = 0, typed = '', deleting = false;
+
+function hideSuggestions() {
+  if (sugg.length) post('suggestHide');
+  sugg = []; sel = 0;
+  $('omni').classList.remove('open');
+}
+window.omniboxDone = () => { editing = false; hideSuggestions(); url.blur(); };
+window.setSuggestions = s => {
+  if (!editing || document.activeElement !== url || s.q !== typed) return; // stale reply
+  sugg = s.items; sel = 0;
+  $('omni').classList.toggle('open', sugg.length > 0);
+  const caretAtEnd = url.selectionStart === url.value.length;
+  if (s.inline && !deleting && caretAtEnd && url.value === typed &&
+      s.inline.toLowerCase().startsWith(typed.toLowerCase())) {
+    url.value = typed + s.inline.slice(typed.length);
+    url.setSelectionRange(typed.length, url.value.length);
+  }
+};
+function requestSuggestions() {
+  if (!typed.trim()) { hideSuggestions(); return; }
+  const r = $('omni').getBoundingClientRect();
+  post('suggest', { q: typed, x: r.left, w: r.width });
+}
+function go(input, newTab) {
+  editing = false;
+  hideSuggestions();
+  post('navigate', { input, newTab });
+  url.blur();
+}
+
+url.addEventListener('input', e => {
+  editing = true;
+  deleting = (e.inputType || '').startsWith('delete');
+  typed = url.value;
+  requestSuggestions();
+});
 url.addEventListener('focus', () => setTimeout(() => url.select(), 0));
-url.addEventListener('blur', () => { if (!editing && state) render(state); });
+url.addEventListener('blur', () => {
+  // Delay so a click in the suggestion popup still lands.
+  setTimeout(() => { if (document.activeElement !== url) { hideSuggestions(); if (!editing && state) render(state); } }, 200);
+});
 url.addEventListener('keydown', e => {
+  const newTab = e.metaKey || e.ctrlKey;
   if (e.key === 'Enter') {
-    editing = false;
-    post('navigate', { input: url.value, newTab: e.metaKey || e.ctrlKey });
-    url.blur();
+    e.preventDefault();
+    go(sugg.length && sel > 0 ? sugg[sel].url : url.value, newTab);
+  } else if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && sugg.length) {
+    e.preventDefault();
+    sel = (sel + (e.key === 'ArrowDown' ? 1 : -1) + sugg.length) % sugg.length;
+    post('suggestSel', { i: sel });
+    const it = sugg[sel];
+    url.value = sel === 0 ? typed : it.kind === 'search' ? it.title : it.url;
   } else if (e.key === 'Escape') {
-    editing = false;
-    render(state);
-    url.select();
+    if (sugg.length) { hideSuggestions(); url.value = typed; }
+    else { editing = false; render(state); url.select(); }
   }
 });
 
-// Keyboard shortcuts while the browser UI has focus (macOS uses the native menu instead).
+// Ctrl-shortcuts while the browser UI has focus (macOS uses the native menu instead).
 if (window.__PLATFORM !== 'macos') {
   document.addEventListener('keydown', e => {
-    if (!e.ctrlKey) return;
-    const k = e.key.toLowerCase();
-    const map = { t: 'newTab', w: 'closeActive', r: 'reload', d: 'toggleBookmark', h: ['openPage', { page: 'history' }], l: null };
-    if (k === 'l') { e.preventDefault(); focusOmnibox(); return; }
-    if (e.shiftKey && k === 'i') { e.preventDefault(); post('devtools'); return; }
-    if (k in map) { e.preventDefault(); const m = map[k]; Array.isArray(m) ? post(m[0], m[1]) : post(m); }
+    if (!e.ctrlKey || e.altKey || e.metaKey) return;
+    const k = (e.shiftKey ? 'shift+' : '') + e.key.toLowerCase();
+    if (['t','w','l','r','d','h','j','tab','shift+tab','shift+i','shift+l'].includes(k)) {
+      e.preventDefault();
+      if (k === 'l') focusOmnibox(); else post('__shortcut', { key: k });
+    }
   });
 }
 

@@ -36,6 +36,7 @@ pub fn page_of(url: &str) -> Option<String> {
 
 /// Address-bar text for a URL: built-in pages show as `rushrome://name`,
 /// and the new tab page shows an empty bar.
+#[cfg(not(target_os = "android"))]
 pub fn display_url(url: &str) -> String {
     match page_of(url) {
         Some(p) if p == "newtab" => String::new(),
@@ -58,8 +59,34 @@ pub fn serve(store: &Arc<Mutex<Store>>, req: Request<Vec<u8>>) -> Response<Cow<'
             json!({
                 "engine": store.engine().name,
                 "bookmarks": store.bookmarks.iter().rev().take(12).collect::<Vec<_>>(),
+                "logo": LOGO,
             }),
             NEWTAB,
+        ),
+        "downloads" => (
+            "Downloads",
+            json!({
+                "downloads": store.downloads.iter().rev().map(|d| json!({
+                    "id": d.id, "url": d.url, "name": d.file_name(), "path": d.path,
+                    "state": d.state, "started_at": d.started_at,
+                })).collect::<Vec<_>>(),
+                "android": cfg!(target_os = "android"),
+            }),
+            DOWNLOADS,
+        ),
+        // Android only: tab switcher and full-screen address bar.
+        "tabs" => (
+            "Tabs",
+            json!({ "tabs": store.session_tabs, "active": store.session_active }),
+            TABS,
+        ),
+        "omnibox" => (
+            "Search or type URL",
+            json!({
+                "engine": store.engine().name,
+                "current": store.session_tabs.get(store.session_active).map(|t| t.1.clone()).unwrap_or_default(),
+            }),
+            OMNIBOX,
         ),
         "history" => (
             "History",
@@ -88,7 +115,7 @@ pub fn serve(store: &Arc<Mutex<Store>>, req: Request<Vec<u8>>) -> Response<Cow<'
     let data = data.to_string().replace("</", "<\\/");
     let html = format!(
         r#"<!DOCTYPE html><html class="theme-{dark}"><head><meta charset="utf-8"><title>{title}</title>
-<meta name="viewport" content="width=device-width,initial-scale=1"><style>{CSS}</style></head>
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><style>{CSS}</style></head>
 <body><script>const DATA = {data};
 const post = (type, d = {{}}) => window.ipc.postMessage(JSON.stringify({{type, ...d}}));
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}}[c]));
@@ -110,6 +137,7 @@ html.theme-dark { --bg:#202124; --fg:#e8eaed; --muted:#9aa0a6; --card:#2d2e31; -
 body { margin:0; font:14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background:var(--bg); color:var(--fg); }
 main { max-width:860px; margin:0 auto; padding:40px 24px; }
 h1 { font-size:24px; font-weight:500; margin:0 0 20px; display:flex; align-items:center; justify-content:space-between; gap:12px; }
+h1 button { font-size:13px; }
 h2 { font-size:13px; font-weight:600; color:var(--muted); margin:28px 0 8px; text-transform:uppercase; letter-spacing:.04em; }
 a { color:inherit; text-decoration:none; }
 button { font:inherit; color:var(--accent); background:transparent; border:1px solid var(--line); border-radius:18px; padding:6px 14px; cursor:pointer; }
@@ -136,8 +164,10 @@ input:focus { border-color:var(--accent); background:var(--bg); }
 const NEWTAB: &str = r#"
 <style>
  main { padding-top:16vh; text-align:center; }
- .logo { font-size:56px; font-weight:600; letter-spacing:-2px; margin-bottom:28px; }
- .logo span:nth-child(1){color:#4285f4} .logo span:nth-child(2){color:#ea4335} .logo span:nth-child(3){color:#fbbc05} .logo span:nth-child(4){color:#34a853}
+ .logo { display:flex; align-items:center; justify-content:center; gap:14px; font-size:44px; font-weight:650; letter-spacing:-1.5px; margin-bottom:30px; }
+ .logo svg { width:72px; height:72px; }
+ .logo b { font-weight:650; background:linear-gradient(90deg,#ff7a3d,#e4257d 60%,#6b3bea); -webkit-background-clip:text; background-clip:text; color:transparent; }
+ @media (max-width:600px) { main { padding-top:10vh; } .logo { font-size:34px; } .logo svg { width:56px; height:56px; } }
  form { max-width:580px; margin:0 auto; }
  form input { padding:14px 22px; font-size:16px; box-shadow:0 1px 6px rgba(0,0,0,.08); }
  .tiles { display:flex; flex-wrap:wrap; justify-content:center; gap:8px; max-width:640px; margin:40px auto 0; }
@@ -148,11 +178,12 @@ const NEWTAB: &str = r#"
  .tile .n { font-size:12px; width:100%; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 </style>
 <main>
- <div class="logo"><span>R</span><span>u</span><span>s</span><span>h</span>rome</div>
+ <div class="logo" id="logo"></div>
  <form id="f"><input id="q" type="search" autocomplete="off"></form>
  <div class="tiles" id="tiles"></div>
 </main>
 <script>
+ logo.innerHTML = DATA.logo + '<span><b>Rush</b>rome</span>';
  q.placeholder = 'Search ' + DATA.engine + ' or type a URL';
  f.onsubmit = e => { e.preventDefault(); if (q.value.trim()) post('search', {q: q.value}); };
  tiles.innerHTML = DATA.bookmarks.map(b => `<a class="tile" href="${esc(b.url)}" title="${esc(b.title)}">
@@ -234,6 +265,92 @@ const SETTINGS: &str = r#"
  engines.onchange = e => post('setEngine', {key: e.target.value});
  themes.onchange = e => post('setTheme', {value: e.target.value});
  clear.onclick = () => { if (confirm('Clear all browsing history?')) post('clearHistory'); };
+</script>
+"#;
+
+pub const LOGO: &str = include_str!("../assets/logo.svg");
+
+const DOWNLOADS: &str = r#"
+<main>
+ <h1>Downloads <button id="clear">Clear all</button></h1>
+ <div id="out"></div>
+</main>
+<script>
+ if (DATA.android) {
+   clear.remove();
+   out.innerHTML = '<div class="empty">Files you download are saved to your Downloads folder.<br>Open the <b>Files</b> or <b>Downloads</b> app to see them.</div>';
+ } else {
+   const st = d => d.state === 'active' ? 'Downloading…' : d.state === 'failed' ? 'Failed' : '';
+   out.innerHTML = !DATA.downloads.length ? '<div class="empty">Files you download appear here</div>'
+     : '<div class="list">' + DATA.downloads.map(d => `<div class="row">
+       <span class="time">${new Date(d.started_at*1000).toLocaleDateString(undefined,{month:'short',day:'numeric'})}</span>
+       <div class="main" style="flex-direction:column;gap:2px;align-items:flex-start">
+         <span class="t" style="${d.state==='failed'?'text-decoration:line-through;opacity:.6':''}">${esc(d.name)}</span>
+         <span class="h">${esc(st(d) || host(d.url))}</span></div>
+       ${d.state==='done' ? `<button data-a="openDownload" data-id="${d.id}">Open</button>
+         <button data-a="showDownload" data-id="${d.id}">Show in folder</button>` : ''}</div>`).join('') + '</div>';
+   out.onclick = e => { const b = e.target.closest('[data-a]'); if (b) post(b.dataset.a, {id: +b.dataset.id}); };
+   clear.onclick = () => post('clearDownloads');
+   if (DATA.downloads.some(d => d.state === 'active')) setTimeout(() => location.reload(), 1500);
+ }
+</script>
+"#;
+
+const TABS: &str = r#"
+<style>
+ main { padding:20px 14px 90px; }
+ .grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(150px,1fr)); gap:12px; }
+ .card { position:relative; border:1px solid var(--line); border-radius:14px; padding:12px; min-height:96px; background:var(--card); display:flex; flex-direction:column; gap:8px; }
+ .card.on { border:2px solid var(--accent); }
+ .card .t { font-weight:600; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; padding-right:26px; }
+ .card .h { color:var(--muted); font-size:12px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+ .card .x { visibility:visible; position:absolute; top:6px; right:6px; }
+ .fab { position:fixed; right:20px; bottom:80px; width:56px; height:56px; border-radius:18px; font-size:28px; background:var(--accent); color:var(--bg); border:0; box-shadow:0 4px 14px rgba(0,0,0,.25); }
+</style>
+<main><h1>Tabs</h1><div class="grid" id="grid"></div></main>
+<button class="fab" id="add" title="New tab">+</button>
+<script>
+ grid.innerHTML = DATA.tabs.map(([title, url], i) => `<div class="card ${i===DATA.active?'on':''}" data-i="${i}">
+   <div class="t">${esc(title || host(url) || 'New Tab')}</div><div class="h">${esc(/rushrome/.test(url) ? 'Rushrome' : host(url))}</div>
+   <button class="x" data-close="${i}">✕</button></div>`).join('');
+ grid.onclick = e => {
+   const c = e.target.closest('[data-close]');
+   if (c) return post('closeTab', {index: +c.dataset.close});
+   const t = e.target.closest('.card'); if (t) post('switchTab', {index: +t.dataset.i});
+ };
+ add.onclick = () => post('newTab');
+</script>
+"#;
+
+const OMNIBOX: &str = r#"
+<style>
+ main { padding:14px 12px; }
+ form { display:flex; gap:8px; }
+ #q { font-size:17px; padding:12px 18px; }
+ #list { margin-top:12px; }
+ .row { cursor:pointer; padding:12px 14px; }
+ .ic { width:20px; text-align:center; color:var(--muted); flex:none; }
+ .main { flex-direction:column; gap:1px !important; align-items:flex-start !important; }
+ .row .t { max-width:100%; }
+</style>
+<main>
+ <form id="f"><input id="q" type="search" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="go"></form>
+ <div id="list"></div>
+</main>
+<script>
+ q.placeholder = 'Search ' + DATA.engine + ' or type URL';
+ q.value = DATA.current.startsWith('rushrome:') ? '' : DATA.current;
+ setTimeout(() => { q.focus(); q.select(); }, 50);
+ let items = [];
+ const ICONS = {search:'⌕', url:'🌐', history:'↺', bookmark:'★'};
+ window.setSuggestions = s => {
+   items = s.items;
+   list.innerHTML = items.length ? '<div class="list">' + items.map((it, i) => `<div class="row" data-i="${i}"><span class="ic">${ICONS[it.kind]}</span>
+     <div class="main"><span class="t">${esc(it.title)}</span><span class="h">${esc(it.detail)}</span></div></div>`).join('') + '</div>' : '';
+ };
+ q.oninput = () => post('suggest', {q: q.value});
+ list.onclick = e => { const r = e.target.closest('[data-i]'); if (r) post('go', {url: items[+r.dataset.i].url}); };
+ f.onsubmit = e => { e.preventDefault(); post('go', {input: q.value}); };
 </script>
 "#;
 
