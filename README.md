@@ -312,37 +312,118 @@ adb shell dumpsys meminfo com.rushrome.browser
 
 ## Building from source
 
-You need [Rust](https://rustup.rs) 1.85 or newer.
-
-**macOS** builds `dist/Rushrome.app`:
+Every system needs **Rust 1.85 or newer** (install it from
+[rustup.rs](https://rustup.rs); on Windows pick the default MSVC toolchain) and
+**git**. Get the code first:
 ```bash
-scripts/bundle-macos.sh
+git clone https://github.com/Daksh-Damani/rushrome.git
+```
+```bash
+cd rushrome
+```
+Run every command below from that `rushrome` folder. `cargo test` runs the
+unit tests on any desktop system.
+
+### Linux
+
+Rushrome uses the system's WebKitGTK engine, so install it and GTK 3 with
+their development files, plus a C compiler and `pkg-config`.
+
+Debian, Ubuntu 22.04 or newer, Linux Mint, Pop!_OS:
+```bash
+sudo apt install build-essential pkg-config libwebkit2gtk-4.1-dev libgtk-3-dev
+```
+Fedora:
+```bash
+sudo dnf install gcc pkgconf-pkg-config webkit2gtk4.1-devel gtk3-devel
+```
+Arch Linux, Manjaro, EndeavourOS:
+```bash
+sudo pacman -S --needed base-devel webkit2gtk-4.1 gtk3
 ```
 
-**Windows** (WebView2 ships with Windows 10 and 11):
+Then build and run it:
 ```bash
 cargo build --release
 ```
-
-**Linux** needs WebKitGTK and GTK 3 (Debian/Ubuntu shown):
 ```bash
-sudo apt install libwebkit2gtk-4.1-dev libgtk-3-dev
+./target/release/rushrome
 ```
+
+To install it for your user, with a menu entry and icon:
+```bash
+install -Dm755 target/release/rushrome ~/.local/bin/rushrome
+```
+```bash
+install -Dm644 assets/icons/icon-256.png ~/.local/share/icons/rushrome.png
+```
+```bash
+install -Dm644 packaging/rushrome.desktop ~/.local/share/applications/rushrome.desktop
+```
+Make sure `~/.local/bin` is on your `PATH`. On another computer the browser
+needs only the engine itself (`libwebkit2gtk-4.1-0` on Debian/Ubuntu,
+`webkit2gtk4.1` on Fedora, `webkit2gtk-4.1` on Arch), not the `-dev` packages.
+
+Notes for Linux:
+- Older systems with only `libwebkit2gtk-4.0` (Ubuntu 20.04 and earlier) aren't supported.
+- The tab memory card and task manager show no numbers on Linux: WebKitGTK doesn't say which process runs a page.
+
+### macOS
+
+Install Apple's command line tools (once):
+```bash
+xcode-select --install
+```
+Build `dist/Rushrome.app` (and `dist/Rushrome.dmg` with `--dmg`):
+```bash
+scripts/bundle-macos.sh --dmg
+```
+Open `dist/Rushrome.dmg` and drag Rushrome to Applications, or run the app from
+`dist/` directly. This works on Apple Silicon and Intel Macs: it builds for the
+Mac you run it on. (The downloads on the Releases page are Apple Silicon only.)
+
+### Windows
+
+1. Install **Visual Studio Build Tools** with the **Desktop development with
+   C++** workload (it provides the MSVC compiler and the Windows SDK that Rust
+   needs). Visual Studio Community with the same workload works too.
+2. Install Rust from [rustup.rs](https://rustup.rs) and accept the default
+   (`x86_64-pc-windows-msvc`).
+3. In a new terminal (PowerShell or Command Prompt), in the `rushrome` folder:
 ```bash
 cargo build --release
 ```
+The browser is `target\release\rushrome.exe`, a single file with the icon
+built in; copy it anywhere. It uses Microsoft Edge WebView2, which is part of
+Windows 10 and 11. On a system without it, install the free **WebView2
+Runtime** ("Evergreen") from Microsoft.
 
-**Android** needs the Android SDK and NDK, Java 17, and the Rust targets. The
-APKs are written to `android/app/build/outputs/apk/release/`:
+### Android
+
+The Android app can be built on macOS or Linux. You need:
+- **Java 17** (for example `sudo apt install openjdk-17-jdk`, or `brew install openjdk@17`).
+- The **Android SDK** with **Platform 35** and the **NDK**. The easiest way is Android Studio's SDK Manager. With only the command-line tools: `sdkmanager "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018"`.
+- `ANDROID_HOME` set to the SDK folder if it isn't in the default place (`~/Library/Android/sdk` on macOS). The newest NDK inside it is used, or set `NDK_HOME`.
+- The Rust targets for each phone CPU type:
 ```bash
 rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
 ```
+Then build:
 ```bash
 scripts/build-android.sh release
 ```
+The APKs are written to `android/app/build/outputs/apk/release/`:
+`app-universal-release.apk` works on every phone; the others are smaller
+single-CPU builds. To install on a phone with USB debugging on:
+```bash
+adb install -r android/app/build/outputs/apk/release/app-universal-release.apk
+```
 Release APKs are signed with the Android debug key so they install directly.
 Add your own signing key in `android/app/build.gradle.kts` before publishing to
-a store.
+a store. An APK signed with a different key won't install over an existing
+copy: uninstall the old one first.
+
+### Releases
 
 **Publishing a release**: set the version in `Cargo.toml` (and
 `versionName`/`versionCode` in `android/app/build.gradle.kts`), commit and push
