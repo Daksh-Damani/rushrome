@@ -28,7 +28,7 @@ aren't in the release yet: get them from the latest run under
 | macOS (Apple Silicon) | `Rushrome-macos-arm64.dmg` (or the `.zip` with `Rushrome.app`) | Open the DMG and drag Rushrome to Applications. The app isn't notarized, so the first time macOS blocks it: open **System Settings › Privacy & Security** and click **Open Anyway**. |
 | Windows 10/11 (x64) | `rushrome-windows-x64.exe` | Run it. No installer is needed; WebView2 is already part of Windows 10 and 11. |
 | Linux (x64) | `rushrome-linux-x64.tar.gz` (from Actions) | Install WebKitGTK (`sudo apt install libwebkit2gtk-4.1-0`), unpack, run `./rushrome`. For a menu entry, move `rushrome` to `~/.local/bin`, `rushrome.png` to `~/.local/share/icons`, and `rushrome.desktop` to `~/.local/share/applications`. |
-| Android 7+ | `rushrome-android-arm64-v8a.apk` | Copy to your phone and open it; allow "install unknown apps" when asked. Use the `x86_64` APK only for emulators. |
+| Android 7+ | `rushrome-android.apk` | Works on every phone (64-bit and 32-bit ARM, and x86_64). Copy it to your phone and open it; allow "install unknown apps" when asked. The smaller `rushrome-android-arm64-v8a.apk` (most phones from 2017 on) and `-armeabi-v7a.apk` (older 32-bit phones) are there if you know which one you need. If a phone says the app "isn't compatible", it was given the wrong one of those: use `rushrome-android.apk`. |
 
 You can also open pages straight from the command line:
 `rushrome example.com "rust tutorials"` opens one tab per argument (a URL
@@ -61,13 +61,20 @@ this site, developer tools and settings.
 ### Tabs
 
 - **New tab**: the **+** button, or ⌘T / Ctrl+T.
-- **Close a tab**: its **✕**, a middle-click on it, or ⌘W / Ctrl+W. Closing the last tab of a window closes the window (in the last window you get a fresh new tab instead).
+- **Close a tab**: its **✕**, a middle-click on it, or ⌘W / Ctrl+W. Closing the last tab of a window closes the window, and closing the last tab of the last window quits Rushrome.
 - **Reopen a closed tab**: ⇧⌘T / Ctrl+Shift+T, or **⋮ › Reopen closed tab**. Press it again to go further back (up to 25 tabs). Tabs from a window you closed come back too.
 - **Reorder**: drag a tab left or right along the tab strip.
 - **Switch**: click a tab, or Ctrl+Tab / Ctrl+Shift+Tab.
 - **Restore after restart**: by default Rushrome reopens the windows and tabs you had open when you quit. Only the tab you were on loads straight away; the others load when you click them, so start-up stays fast. Change this in **Settings › On start-up**.
 - Links that try to open a new window open in a new tab instead.
-- To save memory, only the 6 most recently used tabs stay loaded. Older ones keep their title and address and reload when you click them.
+- **See a tab's memory**: rest the pointer on a tab. A card shows its title, address and how much memory it uses right now (updated every second). Tabs of the same site can share one process; the card says so. (macOS and Windows; Linux's engine doesn't report it.)
+- To save memory, only the 6 most recently used tabs stay loaded, and **memory saver** puts tabs you haven't looked at for 30 minutes to sleep (see below). A sleeping tab keeps its title and address and reloads when you click it.
+
+### Memory saver and task manager
+
+- **Memory saver**: background tabs you haven't opened for a while are put to sleep, which frees all their memory. Tabs playing sound or video stay awake, and private windows are never touched (sleeping would sign you out). Choose the time in **Settings › Memory saver** (5 minutes to 2 hours, or never; default 30 minutes).
+- **Task manager**: **⋮ › Task manager** (or **View › Task Manager** on macOS, or `rushrome://tasks`) lists every tab with its memory, updated every two seconds, plus the browser's own share and the total. **Sleep** frees a tab's memory now, **Close** closes it, **Show** switches to it.
+- **Why a video tab is big**: a 4K or 8K video keeps several decoded frames in memory (one 4K frame is about 33 MB; HDR and high frame rates need more). That memory belongs to the engine's video player, the same one Safari uses, and is freed when the video stops or the tab sleeps. Rushrome's own share stays around 20–50 MB.
 
 ### Address bar and search
 
@@ -204,7 +211,8 @@ tabs zooms the window.
 | `rushrome://history` | Browsing history |
 | `rushrome://bookmarks` | Bookmark manager |
 | `rushrome://downloads` | Downloaded files |
-| `rushrome://settings` | Start-up, home page, search engine, appearance, downloads, ad blocking, clear browsing data |
+| `rushrome://settings` | Start-up, home page, search engine, appearance, downloads, memory saver, ad blocking, clear browsing data |
+| `rushrome://tasks` | Task manager: memory of each tab and of the browser |
 
 ## Android guide
 
@@ -237,8 +245,9 @@ Android Studio emulator (Medium Phone, API 36, arm64), release APK.
 |---|---|
 | macOS binary | **1.1 MB** |
 | macOS `Rushrome.app` (binary + icon) | **2.0 MB** |
-| Android APK, arm64 (phones) | **2.4 MB** |
-| Android APK, x86_64 (emulators) | **2.6 MB** |
+| Android APK, all phones (`rushrome-android.apk`) | **5.4 MB** |
+| Android APK, 64-bit ARM only | **2.4 MB** |
+| Android APK, 32-bit ARM only | **1.9 MB** |
 
 Windows and Linux builds are produced by CI; their sizes aren't measured yet.
 
@@ -261,7 +270,8 @@ pages run in separate WebKit processes, so the totals include them.
 
 - Most of the memory is the pages themselves; the heaviest single page in the 5-site test used 139 MB.
 - The browser uses no CPU while idle: it sleeps until there is an event (`ControlFlow::Wait`), with no polling timers.
-- Background tabs beyond the 6 most recently used are unloaded completely (their web process ends), so memory doesn't keep growing with tab count.
+- Background tabs beyond the 6 most recently used are unloaded completely (their web process ends), so memory doesn't keep growing with tab count. Memory saver also puts tabs to sleep after 30 minutes unused.
+- To see live numbers, open **⋮ › Task manager** or rest the pointer on a tab.
 
 ### Memory and start-up time (Android)
 
@@ -278,6 +288,8 @@ Android numbers as an upper estimate.
 ### Tips for using even less
 
 - Close tabs you don't need: each open page has its own web process.
+- Set **Settings › Memory saver** to 5 or 15 minutes.
+- For long videos, a lower quality (1080p instead of 4K) uses a fraction of the memory.
 - Lower the number of tabs kept loaded by changing `MAX_LIVE_TABS` in `src/desktop.rs` (default 6).
 - Heavy sites (video, web apps) cost the same in any browser that uses the same engine; Rushrome adds about 20–25 MB on top.
 
@@ -323,7 +335,7 @@ cargo build --release
 **Android** needs the Android SDK and NDK, Java 17, and the Rust targets. The
 APKs are written to `android/app/build/outputs/apk/release/`:
 ```bash
-rustup target add aarch64-linux-android x86_64-linux-android
+rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
 ```
 ```bash
 scripts/build-android.sh release
@@ -378,6 +390,7 @@ chose, and the sites' own icons for tabs and bookmarks.
 | `src/desktop.rs` | Desktop browser: windows, tabs, private windows, suggestions and ⋮ menu popup, find, zoom, downloads, menus |
 | `src/adblock.rs` | Ad and tracker blocker, using each engine's own content blocker |
 | `src/native.rs` | Native save/folder dialogs and download progress, per platform |
+| `src/procmem.rs` | Memory used by each tab's process (hover card, task manager) |
 | `src/mobile.rs` | Android browser |
 | `src/omnibox.rs` | Address bar: URL vs search, suggestion ranking |
 | `src/pages.rs` | Built-in `rushrome://` pages |

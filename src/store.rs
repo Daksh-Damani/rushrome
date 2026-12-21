@@ -65,6 +65,9 @@ pub struct Settings {
     pub adblock: bool,
     /// Sites (hosts) where ads and trackers are allowed.
     pub adblock_allow: Vec<String>,
+    /// Memory saver: background tabs unused for this many minutes are put to
+    /// sleep (unloaded until opened again). 0 turns it off.
+    pub sleep_tabs: u32,
 }
 
 impl Default for Settings {
@@ -78,6 +81,7 @@ impl Default for Settings {
             ask_download: false,
             adblock: true,
             adblock_allow: Vec::new(),
+            sleep_tabs: 30,
         }
     }
 }

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Builds the Android APKs: Rust library for each CPU type, then Gradle.
 # Needs: Android SDK + NDK (ANDROID_HOME, NDK_HOME or the newest NDK under the SDK),
-#        Java 17, and `rustup target add aarch64-linux-android x86_64-linux-android`.
+#        Java 17, and `rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android`.
 # Usage: scripts/build-android.sh [debug|release]   (default: release)
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -23,11 +23,12 @@ export WRY_ANDROID_KOTLIN_FILES_OUT_DIR="$PWD/$gen"
 flag=--release; dir=release
 if [[ "$mode" == debug ]]; then flag=; dir=debug; fi
 
-for pair in "aarch64-linux-android:arm64-v8a" "x86_64-linux-android:x86_64"; do
+for pair in "aarch64-linux-android:arm64-v8a" "armv7-linux-androideabi:armeabi-v7a" "x86_64-linux-android:x86_64"; do
   target=${pair%%:*}; abi=${pair##*:}
   up=$(echo "$target" | tr 'a-z-' 'A-Z_')
-  export "CARGO_TARGET_${up}_LINKER=$bin/${target}${api}-clang"
-  export "CC_${target//-/_}=$bin/${target}${api}-clang"
+  clang=${target/armv7-/armv7a-}   # the NDK names its 32-bit ARM compiler armv7a-...
+  export "CARGO_TARGET_${up}_LINKER=$bin/${clang}${api}-clang"
+  export "CC_${target//-/_}=$bin/${clang}${api}-clang"
   export "AR_${target//-/_}=$bin/llvm-ar"
   cargo rustc --lib $flag --target "$target" --crate-type cdylib
   mkdir -p "android/app/src/main/jniLibs/$abi"

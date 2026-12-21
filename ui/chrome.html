@@ -105,6 +105,15 @@
            background: var(--fg); color: var(--tab-active); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
            opacity: 0; transform: translateY(-4px); transition: opacity .2s, transform .2s; pointer-events: none; }
   #toast.on { opacity: 1; transform: none; }
+  /* tab hover card: title, site and the tab's live memory use */
+  #hovercard { position: fixed; top: 37px; left: 8px; z-index: 20; width: 260px; padding: 7px 10px; border-radius: 8px;
+    background: var(--tab-active); border: 1px solid var(--line); box-shadow: 0 3px 12px rgba(0,0,0,.22);
+    pointer-events: none; opacity: 0; transition: opacity .12s; }
+  #hovercard.on { opacity: 1; }
+  #hovercard div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 16px; }
+  #hovercard .t { font-weight: 600; }
+  #hovercard .h, #hovercard .m { color: var(--muted); }
+  #hovercard .m b { color: var(--fg); font-weight: 600; }
   #omni.open { border-radius: 17px 17px 0 0; }
 </style>
 </head>
@@ -148,6 +157,7 @@
     <button class="ib" id="fclose" title="Close (Esc)"><svg viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
   </div></div>
   <div id="toast"></div>
+  <div id="hovercard"></div>
 
 <script>
 const $ = id => document.getElementById(id);
@@ -185,10 +195,12 @@ window.render = s => {
   $('tabs').innerHTML = s.tabs.map(t => {
     const fav = t.loading ? '<div class="spinner"></div>'
       : favicon(t.url) ? `<img src="${esc(favicon(t.url))}" onerror="this.outerHTML=ICON.globe">` : ICON.globe;
-    return `<div class="tab ${t.id === s.active ? 'active' : ''}" data-id="${t.id}" title="${esc(t.title)}">
+    return `<div class="tab ${t.id === s.active ? 'active' : ''}" data-id="${t.id}">
       <span class="fav">${fav}</span><span class="title">${esc(t.title || 'New Tab')}</span>
       <button class="close" data-close="${t.id}" title="Close tab">${ICON.x}</button></div>`;
   }).join('');
+
+  if (hoverPoll) showCard();
 
   const tab = s.tabs.find(t => t.id === s.active);
   if (s.active !== lastActive) { editing = false; lastActive = s.active; }
@@ -215,6 +227,46 @@ window.render = s => {
       ${favicon(b.url) ? `<img src="${esc(favicon(b.url))}" onerror="this.outerHTML=ICON.globe">` : ICON.globe}<span>${esc(b.title)}</span></button>`).join('')
     : '<span class="hint">For quick access, bookmark pages with the ☆ in the address bar.</span>';
 };
+
+// Tab hover card. While it shows, the browser is asked for the tab's memory
+// once a second, so the number is live.
+let hoverId = null, hoverTimer = null, hoverPoll = null;
+const hoverInfo = {};
+const showCard = () => {
+  const card = $('hovercard');
+  const el = document.querySelector(`.tab[data-id="${hoverId}"]`);
+  const t = state && state.tabs.find(x => x.id === hoverId);
+  if (!el || !t || (drag && drag.moved)) return hideCard();
+  const i = hoverInfo[hoverId];
+  const mem = !i ? 'Memory: measuring…'
+    : i.asleep ? 'Asleep: uses no memory until you open it'
+    : i.mem ? `Memory: <b>${esc(i.mem)}</b>${i.shared ? ` · shared with ${i.shared} other tab${i.shared > 1 ? 's' : ''}` : ''}`
+    : 'Memory: not shown on this system';
+  card.innerHTML = `<div class="t">${esc(t.title || 'New Tab')}</div><div class="h">${esc(t.display || t.url)}</div><div class="m">${mem}</div>`;
+  const r = el.getBoundingClientRect();
+  card.style.left = Math.max(8, Math.min(r.left, innerWidth - card.offsetWidth - 8)) + 'px';
+  card.classList.add('on');
+};
+const hideCard = () => {
+  clearTimeout(hoverTimer); clearInterval(hoverPoll); hoverPoll = null; hoverId = null;
+  $('hovercard').classList.remove('on');
+};
+window.setTabInfo = i => { hoverInfo[i.id] = i; if (i.id === hoverId && hoverPoll) showCard(); };
+$('tabs').addEventListener('mouseover', e => {
+  const el = e.target.closest('.tab');
+  if (!el || +el.dataset.id === hoverId || (drag && drag.moved)) return;
+  const shown = $('hovercard').classList.contains('on');
+  clearTimeout(hoverTimer); clearInterval(hoverPoll); hoverPoll = null;
+  hoverId = +el.dataset.id;
+  const id = hoverId;
+  hoverTimer = setTimeout(() => {
+    post('tabInfo', { id });
+    hoverPoll = setInterval(() => post('tabInfo', { id }), 1000);
+    showCard();
+  }, shown ? 0 : 500);
+});
+$('tabs').addEventListener('mouseleave', hideCard);
+$('tabs').addEventListener('mousedown', hideCard, true);
 
 window.focusOmnibox = () => { const u = $('url'); u.focus(); u.select(); };
 

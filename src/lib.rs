@@ -13,6 +13,8 @@ mod store;
 mod desktop;
 #[cfg(not(target_os = "android"))]
 mod native;
+#[cfg(not(target_os = "android"))]
+mod procmem;
 #[cfg(target_os = "android")]
 mod mobile;
 

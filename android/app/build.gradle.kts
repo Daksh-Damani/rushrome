@@ -15,13 +15,14 @@ android {
         versionName = "0.3.0"
     }
 
-    // One small APK per CPU type instead of a fat universal one.
+    // One universal APK that installs on any phone, plus a smaller APK per
+    // CPU type for people who know which one they need.
     splits {
         abi {
             isEnable = true
             reset()
-            include("arm64-v8a", "x86_64")
-            isUniversalApk = false
+            include("arm64-v8a", "armeabi-v7a", "x86_64")
+            isUniversalApk = true
         }
     }
 

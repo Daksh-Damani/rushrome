@@ -9,7 +9,7 @@ use crate::{
     adblock::{self, Blocker},
     native,
     omnibox::{self, Suggestion},
-    pages,
+    pages, procmem,
     store::{SessionWindow, Store},
 };
 use serde_json::{json, Value};
@@ -48,6 +48,12 @@ const MAX_LIVE_TABS: usize = 6;
 /// Recently closed tabs kept for "Reopen closed tab".
 const MAX_CLOSED: usize = 25;
 const ZOOM_LEVELS: &[f64] = &[0.25, 0.33, 0.5, 0.67, 0.75, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0, 4.0, 5.0];
+/// How often memory saver looks for tabs to put to sleep.
+const SLEEP_CHECK: Duration = Duration::from_secs(60);
+/// `true` while the page plays audible sound or video (memory saver leaves
+/// such tabs awake).
+const MEDIA_PLAYING_JS: &str =
+    "[...document.querySelectorAll('video,audio')].some(m => !m.paused && !m.muted && m.volume > 0)";
 const FIND_JS: &str = include_str!("../ui/find.js");
 
 #[cfg(target_os = "macos")]
@@ -89,6 +95,8 @@ enum UserEvent {
     Changed { theme: bool },
     NewWindow { private: bool },
     CloseWindow(WindowId),
+    /// Memory saver's answer for a background tab: `busy` if it plays media.
+    SleepTab { tab: u64, busy: bool },
     /// The ad blocker's rules are compiled and can be put into webviews.
     BlockerReady,
     #[cfg(target_os = "macos")]
@@ -106,6 +114,8 @@ struct Tab {
     url: String,
     loading: bool,
     last_used: u64,
+    /// When the tab was last in front (for memory saver).
+    used_at: Instant,
     zoom: f64,
 }
 
@@ -424,6 +434,7 @@ impl Browser {
             title: title.to_string(),
             url: url.to_string(),
             last_used: 0,
+            used_at: Instant::now(),
             zoom: 1.0,
         });
         Some(id)
@@ -441,6 +452,10 @@ impl Browser {
         }
         self.hide_popup();
         if self.active != id {
+            let previous = self.active;
+            if let Some(t) = self.tab_mut(previous) {
+                t.used_at = Instant::now(); // it goes to the background now
+            }
             // Find results belong to the tab they were made in.
             if let Some(v) = self.active_view() {
                 let _ = v.evaluate_script("window.__rushFind && __rushFind(null)");
@@ -462,6 +477,7 @@ impl Browser {
         }
         if let Some(t) = self.tab_mut(id) {
             t.last_used = clock;
+            t.used_at = Instant::now();
         }
         for t in &self.tabs {
             if let Some(v) = &t.view {
@@ -500,6 +516,40 @@ impl Browser {
         }
     }
 
+    /// Memory saver: asks each background tab unused for `mins` minutes
+    /// whether it is playing sound or video; quiet ones are put to sleep when
+    /// the answer arrives (`UserEvent::SleepTab`).
+    fn sleep_idle_tabs(&self, mins: u32) {
+        if self.private || mins == 0 {
+            return;
+        }
+        let limit = Duration::from_secs(mins as u64 * 60);
+        for t in &self.tabs {
+            let Some(view) = &t.view else { continue };
+            if t.id == self.active || t.loading || t.used_at.elapsed() < limit {
+                continue;
+            }
+            let (p, tab) = (self.proxy.clone(), t.id);
+            let _ = view.evaluate_script_with_callback(MEDIA_PLAYING_JS, move |playing| {
+                let busy = playing.trim() == "true";
+                let _ = p.send_event(UserEvent::SleepTab { tab, busy });
+            });
+        }
+    }
+
+    /// Unloads a background tab; it reloads when opened again.
+    fn sleep_tab(&mut self, id: u64) {
+        if self.private || id == self.active {
+            return;
+        }
+        if let Some(t) = self.tab_mut(id) {
+            if t.view.take().is_some() {
+                t.loading = false;
+                self.render();
+            }
+        }
+    }
+
     fn remember_closed(&self, url: &str) {
         if pages::page_of(url).as_deref() == Some("newtab") || url.is_empty() {
             return;
@@ -517,10 +567,10 @@ impl Browser {
         self.remember_closed(&tab.url);
         drop(tab);
         if self.tabs.is_empty() {
-            // Like Chrome: closing the last tab closes the window. The app
-            // decides whether that is allowed (it keeps the last window open).
+            // Like Chrome: closing the last tab closes the window, and closing
+            // the last window quits the browser.
+            self.hide_popup();
             let _ = self.proxy.send_event(UserEvent::CloseWindow(self.window.id()));
-            self.new_tab(&pages::internal_url("newtab"));
         } else if self.active == id {
             // Go to the most recently used remaining tab.
             let next = self.tabs.iter().max_by_key(|t| t.last_used).map(|t| t.id).unwrap();
@@ -528,6 +578,27 @@ impl Browser {
         } else {
             self.render();
         }
+    }
+
+    /// Answers the tab hover card: the memory of the process running the tab.
+    fn tab_info(&self, id: u64) {
+        let Some(tab) = self.tabs.iter().find(|t| t.id == id) else { return };
+        let info = match &tab.view {
+            None => json!({ "id": id, "asleep": true }),
+            Some(view) => match procmem::of_view(view) {
+                Some((pid, bytes)) => {
+                    let shared = self
+                        .tabs
+                        .iter()
+                        .filter(|t| t.id != id)
+                        .filter(|t| t.view.as_ref().and_then(procmem::pid_of) == Some(pid))
+                        .count();
+                    json!({ "id": id, "mem": procmem::format(bytes), "shared": shared })
+                }
+                None => json!({ "id": id }),
+            },
+        };
+        let _ = self.ui.evaluate_script(&format!("window.setTabInfo && setTabInfo({info})"));
     }
 
     fn reopen_closed(&mut self) {
@@ -684,6 +755,7 @@ impl Browser {
             ));
         }
         items.push(sep());
+        items.push(item("Task manager", "tasks", ""));
         items.push(item("Developer tools", "shift+i", if cfg!(target_os = "macos") { "" } else { "shift+i" }));
         items.push(item("Settings", "settings", if cfg!(target_os = "macos") { "settings" } else { "" }));
         items
@@ -999,6 +1071,7 @@ impl Browser {
             "forward" => self.eval_active("history.forward()"),
             "settings" => self.open_page("settings"),
             "bookmarks" => self.open_page("bookmarks"),
+            "tasks" => self.open_page("tasks"),
             "adblockSite" => self.toggle_site_adblock(),
             "tab" => self.cycle_tab(1),
             "shift+tab" => self.cycle_tab(-1),
@@ -1014,6 +1087,7 @@ impl Browser {
             "ready" => self.render(),
             "newTab" => self.new_tab(&pages::internal_url("newtab")),
             "closeTab" => self.close_tab(id),
+            "tabInfo" => self.tab_info(id),
             "switchTab" => self.activate(id),
             "moveTab" => self.move_tab(id, num("to", 0.0) as usize),
             "navigate" => self.navigate(
@@ -1149,6 +1223,11 @@ impl Browser {
                     }
                 }
                 st.save_settings();
+            }
+            "setSleepTabs" => {
+                st.settings.sleep_tabs = msg["value"].as_u64().unwrap_or(30).min(24 * 60) as u32;
+                st.save_settings();
+                return;
             }
             "setAdblock" | "removeAllow" => {
                 if ty == "setAdblock" {
@@ -1294,6 +1373,8 @@ struct App {
     /// Windows are opened once the ad blocker is ready (or after a timeout).
     started: bool,
     next_tick: Option<Instant>,
+    /// Next memory-saver check (once a minute).
+    next_sleep_check: Instant,
 }
 
 impl App {
@@ -1351,6 +1432,101 @@ impl App {
 
     fn window(&mut self, id: WindowId) -> Option<&mut Browser> {
         self.windows.iter_mut().find(|w| w.window.id() == id)
+    }
+
+    /// Messages from the task manager page (`rushrome://tasks`), which sees
+    /// the tabs of every window. Returns `false` for anything else.
+    fn handle_tasks(&mut self, page_tab: u64, body: &str) -> bool {
+        let Ok(msg) = serde_json::from_str::<Value>(body) else { return false };
+        let id = msg["id"].as_u64().unwrap_or(0);
+        match msg["type"].as_str().unwrap_or("") {
+            "tasks" => {}
+            "sleepTab" => {
+                if let Some(w) = self.window_of_tab(id) {
+                    w.sleep_tab(id);
+                }
+            }
+            "endTab" => {
+                if let Some(w) = self.window_of_tab(id) {
+                    w.close_tab(id);
+                }
+            }
+            "showTab" => {
+                if let Some(w) = self.window_of_tab(id) {
+                    w.activate(id);
+                    w.window.set_focus();
+                }
+                return true;
+            }
+            _ => return false,
+        }
+        let report = self.task_report();
+        if let Some(v) = self.window_of_tab(page_tab).and_then(|w| w.tab(page_tab)).and_then(|t| t.view.as_ref()) {
+            let _ = v.evaluate_script(&format!("window.setTasks && setTasks({report})"));
+        }
+        true
+    }
+
+    /// Memory of the browser and of every tab, for the task manager page.
+    fn task_report(&self) -> Value {
+        // Each process is counted once, however many tabs share it.
+        let mut counted = std::collections::HashSet::new();
+        let mut total = 0u64;
+        let mut add = |pid: u32, bytes: u64| -> bool {
+            let new = counted.insert(pid);
+            if new {
+                total += bytes;
+            }
+            new
+        };
+        // The browser itself: its own process plus the processes drawing each
+        // window's toolbar and drop-down.
+        let own = std::process::id();
+        let mut browser = procmem::of_pid(own).unwrap_or(0);
+        add(own, browser);
+        for w in &self.windows {
+            for v in std::iter::once(&w.ui).chain(w.popup.as_ref()) {
+                if let Some((pid, bytes)) = procmem::of_view(v) {
+                    if add(pid, bytes) {
+                        browser += bytes;
+                    }
+                }
+            }
+        }
+        let mut pids: Vec<(u64, u32)> = Vec::new();
+        let mut tabs = Vec::new();
+        for w in &self.windows {
+            for t in &w.tabs {
+                let measured = t.view.as_ref().and_then(procmem::of_view);
+                if let Some((pid, bytes)) = measured {
+                    pids.push((t.id, pid));
+                    add(pid, bytes);
+                }
+                tabs.push(json!({
+                    "id": t.id,
+                    "title": if t.title.is_empty() { "New Tab".to_string() } else { t.title.clone() },
+                    "url": pages::display_url(&t.url),
+                    "active": t.id == w.active,
+                    "private": w.private,
+                    "asleep": t.view.is_none(),
+                    "pid": measured.map(|m| m.0),
+                    "mem": measured.map(|m| m.1),
+                }));
+            }
+        }
+        // Tabs of one site can share a process; say so next to each of them.
+        for t in &mut tabs {
+            if let Some(pid) = t["pid"].as_u64() {
+                let shared = pids.iter().filter(|(id, p)| *p as u64 == pid && Some(*id) != t["id"].as_u64()).count();
+                t["shared"] = json!(shared);
+            }
+        }
+        json!({
+            "browser": browser,
+            "total": total,
+            "tabs": tabs,
+            "measured": procmem::of_pid(own).is_some(),
+        })
     }
 
     fn window_of_tab(&mut self, tab: u64) -> Option<&mut Browser> {
@@ -1444,6 +1620,9 @@ impl App {
                 }
             }
             UserEvent::Page { tab, origin, body } => {
+                if pages::page_of(&origin).as_deref() == Some("tasks") && self.handle_tasks(tab, &body) {
+                    return false;
+                }
                 if let Some(w) = self.window_of_tab(tab) {
                     w.handle_page(tab, &origin, &body);
                 }
@@ -1485,16 +1664,22 @@ impl App {
                     self.windows[i].new_tab(&pages::internal_url("newtab"));
                 }
             }
-            UserEvent::CloseWindow(id) => {
-                // Only when the window really has no tabs left (see close_tab);
-                // the last window always stays open.
-                if self.windows.len() > 1 {
-                    let only_newtab = self.window(id).is_some_and(|w| {
-                        w.tabs.len() == 1 && pages::page_of(&w.tabs[0].url).as_deref() == Some("newtab")
-                    });
-                    if only_newtab {
-                        self.close_window(id);
+            UserEvent::SleepTab { tab, busy } => {
+                if !busy {
+                    if let Some(w) = self.window_of_tab(tab) {
+                        w.sleep_tab(tab);
                     }
+                }
+            }
+            UserEvent::CloseWindow(id) => {
+                // Sent by close_tab once a window has no tabs left (a tab may
+                // have been reopened since, so check again).
+                if self.window(id).is_some_and(|w| w.tabs.is_empty()) {
+                    if self.windows.len() <= 1 {
+                        self.save_session();
+                        return true; // that was the last tab of the last window: quit
+                    }
+                    self.close_window(id);
                 }
             }
             UserEvent::BlockerReady => {
@@ -1591,6 +1776,7 @@ fn build_menu() -> muda::Menu {
             &P::separator(),
             &item("shift+l", "Toggle Dark / Light Mode", "CmdOrCtrl+Shift+L"),
             &item("shift+i", "Developer Tools", "CmdOrCtrl+Alt+I"),
+            &item("tasks", "Task Manager", ""),
             &P::separator(),
             &P::fullscreen(None),
         ]),
@@ -1642,6 +1828,7 @@ pub fn run() {
         closed: Rc::new(RefCell::new(Vec::new())),
         started: false,
         next_tick: None,
+        next_sleep_check: Instant::now() + SLEEP_CHECK,
     };
     // Compile the ad blocker first; windows open on `BlockerReady`.
     update_blocker(&app.store, &app.blocker, &app.proxy);
@@ -1654,12 +1841,25 @@ pub fn run() {
                 // Don't wait forever for the ad blocker.
                 app.next_tick = Some(Instant::now() + Duration::from_secs(2));
             }
-            Event::NewEvents(StartCause::ResumeTimeReached { .. }) => {
-                if !app.started {
+            // Timers are checked on every wake-up: when other events keep the
+            // loop busy, a deadline can pass without a `ResumeTimeReached`.
+            Event::NewEvents(_) => {
+                let now = Instant::now();
+                // Don't wait forever for the ad blocker (see `Init`).
+                if !app.started && app.next_tick.is_some_and(|t| t <= now) {
                     app.start(target);
                 }
-                app.next_tick = None;
-                app.tick();
+                if app.next_tick.is_some_and(|t| t <= now) {
+                    app.next_tick = None;
+                    app.tick();
+                }
+                if app.next_sleep_check <= Instant::now() {
+                    app.next_sleep_check = Instant::now() + SLEEP_CHECK;
+                    let mins = app.store.lock().unwrap().settings.sleep_tabs;
+                    for w in &app.windows {
+                        w.sleep_idle_tabs(mins);
+                    }
+                }
             }
             Event::WindowEvent { window_id, event, .. } => match event {
                 WindowEvent::CloseRequested => {
@@ -1703,9 +1903,9 @@ pub fn run() {
         if app.next_tick.is_none() && app.wants_tick() {
             app.next_tick = Some(Instant::now() + Duration::from_millis(500));
         }
-        *control_flow = match app.next_tick {
-            Some(t) => ControlFlow::WaitUntil(t),
-            None => ControlFlow::Wait,
-        };
+        *control_flow = ControlFlow::WaitUntil(match app.next_tick {
+            Some(t) => t.min(app.next_sleep_check),
+            None => app.next_sleep_check,
+        });
     });
 }

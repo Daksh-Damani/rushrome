@@ -74,6 +74,8 @@ pub fn serve(store: &Arc<Mutex<Store>>, req: Request<Vec<u8>>) -> Response<Cow<'
             }),
             DOWNLOADS,
         ),
+        // Desktop: memory of the browser and each tab, filled in live.
+        "tasks" => ("Task Manager", json!({}), TASKS),
         // Android only: tab switcher and full-screen address bar.
         "tabs" => (
             "Tabs",
@@ -112,6 +114,7 @@ pub fn serve(store: &Arc<Mutex<Store>>, req: Request<Vec<u8>>) -> Response<Cow<'
                 "adblock": store.settings.adblock,
                 "allow": store.settings.adblock_allow,
                 "blockDomains": crate::adblock::domains().count(),
+                "sleepTabs": store.settings.sleep_tabs,
                 "android": cfg!(target_os = "android"),
             }),
             SETTINGS,
@@ -285,6 +288,16 @@ const SETTINGS: &str = r#"
    <label class="opt"><input type="checkbox" id="ask"> Ask where to save each file before downloading</label>
   </div>
  </div>
+ <div id="memsec">
+  <h2>Memory saver</h2>
+  <div class="list">
+   <div class="opt"><div class="grow"><div>Put inactive tabs to sleep</div>
+     <div class="sub">A sleeping tab uses no memory and reloads when you open it. Tabs playing sound or video stay awake. <a href="rushrome://tasks" style="color:var(--accent)">See memory use</a></div></div>
+    <select id="sleep"><option value="5">After 5 minutes</option><option value="15">After 15 minutes</option>
+     <option value="30">After 30 minutes</option><option value="60">After 1 hour</option>
+     <option value="120">After 2 hours</option><option value="0">Never</option></select></div>
+  </div>
+ </div>
  <h2>Ad &amp; tracker blocking</h2>
  <div class="list">
   <label class="opt"><input type="checkbox" id="adblock"><div class="grow"><div>Block ads and trackers</div>
@@ -326,6 +339,9 @@ const SETTINGS: &str = r#"
    ask.checked = DATA.askDownload;
    ask.onchange = () => post('setAskDownload', {value: ask.checked});
  }
+
+ if (DATA.android) memsec.remove();
+ else { sleep.value = String(DATA.sleepTabs); sleep.onchange = () => post('setSleepTabs', {value: +sleep.value}); }
 
  adblock.checked = DATA.adblock;
  adsub.textContent = `Blocks ${DATA.blockDomains} known ad and tracking networks when other sites load them.`;
@@ -382,6 +398,56 @@ const DOWNLOADS: &str = r#"
      }
    };
  }
+</script>
+"#;
+
+const TASKS: &str = r#"
+<style>
+ .sum { display:flex; gap:28px; margin:-4px 0 18px; color:var(--muted); }
+ .sum b { display:block; font-size:22px; color:var(--fg); font-weight:600; }
+ .mem { width:84px; text-align:right; font-variant-numeric:tabular-nums; flex:none; }
+ .state { width:170px; color:var(--muted); font-size:12px; flex:none; }
+ .acts { width:200px; display:flex; gap:6px; justify-content:flex-end; flex:none; }
+ .acts button { padding:3px 10px; font-size:12px; }
+ .row.asleep .t { opacity:.6; }
+ .row .main > span { max-width:100%; }
+ .note { color:var(--muted); font-size:12px; margin-top:12px; }
+</style>
+<main>
+ <h1>Task Manager</h1>
+ <div class="sum"><div>Total<b id="total">…</b></div><div>Browser<b id="browser">…</b></div><div>Tabs awake<b id="awake">…</b></div></div>
+ <div class="list" id="out"><div class="empty">Measuring…</div></div>
+ <p class="note" id="note">Updates every two seconds. Tabs of the same site can share one process, so they show the same number; the total counts it once.
+ Shared graphics and network processes aren't included. A sleeping tab uses no memory and reloads when you open it.</p>
+</main>
+<script>
+ const fmt = b => b == null ? '–' : b >= 1073741824 ? (b / 1073741824).toFixed(1) + ' GB' : Math.round(b / 1048576) + ' MB';
+ window.setTasks = r => {
+   if (!r.measured) {
+     out.innerHTML = '<div class="empty">Memory use isn’t shown on this system.</div>';
+     total.textContent = browser.textContent = awake.textContent = '–';
+     return;
+   }
+   total.textContent = fmt(r.total);
+   browser.textContent = fmt(r.browser);
+   awake.textContent = `${r.tabs.filter(t => !t.asleep).length} of ${r.tabs.length}`;
+   const tabs = [...r.tabs].sort((a, b) => (b.mem || 0) - (a.mem || 0));
+   out.innerHTML = tabs.map(t => {
+     const state = t.asleep ? 'Asleep' : [t.active ? 'In front' : 'Background', t.private ? 'private' : '',
+       t.shared ? `shares a process with ${t.shared} other tab${t.shared > 1 ? 's' : ''}` : ''].filter(Boolean).join(' · ');
+     return `<div class="row ${t.asleep ? 'asleep' : ''}">
+       <div class="main" style="flex-direction:column;gap:2px;align-items:flex-start">
+         <span class="t">${esc(t.title)}</span><span class="h">${esc(t.url || 'New Tab')}</span></div>
+       <span class="state">${state}</span>
+       <span class="mem">${t.asleep ? '0 MB' : fmt(t.mem)}</span>
+       <span class="acts"><button data-a="showTab" data-id="${t.id}">Show</button>
+         ${t.asleep || t.active || t.private ? '' : `<button data-a="sleepTab" data-id="${t.id}">Sleep</button>`}
+         <button data-a="endTab" data-id="${t.id}" title="Close this tab">Close</button></span></div>`;
+   }).join('');
+ };
+ out.onclick = e => { const b = e.target.closest('[data-a]'); if (b) post(b.dataset.a, {id: +b.dataset.id}); };
+ post('tasks');
+ setInterval(() => document.hidden || post('tasks'), 2000);
 </script>
 "#;
 

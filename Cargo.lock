@@ -1655,6 +1655,7 @@ dependencies = [
  "block2",
  "dirs 6.0.0",
  "gtk",
+ "libc",
  "muda",
  "objc2",
  "objc2-app-kit",

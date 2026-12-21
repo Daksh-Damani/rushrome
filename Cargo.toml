@@ -31,6 +31,7 @@ wry = { version = "0.58", default-features = false, features = ["os-webview", "d
 muda = { version = "0.22", default-features = false }
 objc2 = "0.6"
 block2 = "0.6"
+libc = "0.2"
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString", "NSError", "NSURL", "NSURLRequest", "NSProgress", "NSArray"] }
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSResponder", "NSWindow", "NSPanel", "NSSavePanel", "NSOpenPanel"] }
 objc2-web-kit = { version = "0.3", default-features = false, features = ["std", "block2", "WKWebView", "WKWebViewConfiguration", "WKUserContentController", "WKContentRuleList", "WKContentRuleListStore", "WKDownload"] }
@@ -42,7 +43,7 @@ webkit2gtk = { version = "3", features = ["v2_38"] }
 
 [target.'cfg(windows)'.dependencies]
 webview2-com = "0.39"
-windows = { version = "0.62", features = ["Win32_Foundation", "Win32_System_Com", "Win32_UI_Shell", "Win32_UI_Shell_Common"] }
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_System_Com", "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_System_Threading", "Win32_System_ProcessStatus"] }
 windows-core = "0.62"
 
 [target.'cfg(windows)'.build-dependencies]
