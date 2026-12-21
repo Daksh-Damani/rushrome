@@ -1,10 +1,18 @@
 #!/usr/bin/env bash
 # Builds dist/Rushrome.app (release, size-optimised) with the app icon.
-# Usage: scripts/bundle-macos.sh [--debug]
+# Usage: scripts/bundle-macos.sh [--debug] [--dmg]
+#   --dmg  also writes dist/Rushrome.dmg (drag-to-Applications disk image)
 set -euo pipefail
 cd "$(dirname "$0")/.."
-profile=release
-if [[ "${1:-}" == "--debug" ]]; then profile=debug; cargo build; else cargo build --release; fi
+profile=release; dmg=0
+for arg in "$@"; do
+  case "$arg" in
+    --debug) profile=debug ;;
+    --dmg) dmg=1 ;;
+    *) echo "unknown option: $arg" >&2; exit 1 ;;
+  esac
+done
+if [[ $profile == debug ]]; then cargo build; else cargo build --release; fi
 
 version=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
 app=dist/Rushrome.app
@@ -39,3 +47,13 @@ PLIST
 # Ad-hoc signature so Gatekeeper on Apple Silicon will run it locally.
 codesign --force --deep --sign - "$app" >/dev/null 2>&1 || true
 echo "Built $app ($(du -sh "$app" | cut -f1))"
+
+if [[ $dmg == 1 ]]; then
+  stage=$(mktemp -d)
+  cp -R "$app" "$stage/"
+  ln -s /Applications "$stage/Applications"
+  rm -f dist/Rushrome.dmg
+  hdiutil create -quiet -volname Rushrome -srcfolder "$stage" -fs HFS+ -format UDZO -ov dist/Rushrome.dmg
+  rm -rf "$stage"
+  echo "Built dist/Rushrome.dmg ($(du -sh dist/Rushrome.dmg | cut -f1))"
+fi

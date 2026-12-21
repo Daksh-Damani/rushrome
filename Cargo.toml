@@ -1,6 +1,6 @@
 [package]
 name = "rushrome"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 description = "A small, fast web browser written in Rust"
 license-file = "LICENSE"
@@ -22,13 +22,28 @@ tao = { version = "0.38", default-features = false, features = ["rwh_06"] }
 url = "2.5"
 wry = { version = "0.58", default-features = false, features = ["os-webview", "devtools"] }
 
+# Platform crates below are all already part of tao/wry's dependency tree, so
+# they add (almost) nothing to the binary; they give access to engine features
+# wry does not wrap: content blockers, download progress, file dialogs.
+
 # Native menu bar (and with it ⌘C/⌘V in web pages) is only needed on macOS.
 [target.'cfg(target_os = "macos")'.dependencies]
 muda = { version = "0.22", default-features = false }
+objc2 = "0.6"
+block2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString", "NSError", "NSURL", "NSURLRequest", "NSProgress", "NSArray"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSResponder", "NSWindow", "NSPanel", "NSSavePanel", "NSOpenPanel"] }
+objc2-web-kit = { version = "0.3", default-features = false, features = ["std", "block2", "WKWebView", "WKWebViewConfiguration", "WKUserContentController", "WKContentRuleList", "WKContentRuleListStore", "WKDownload"] }
 
 # GTK container used to stack webviews; already pulled in by tao/wry on Linux.
 [target.'cfg(target_os = "linux")'.dependencies]
 gtk = "0.19"
+webkit2gtk = { version = "3", features = ["v2_38"] }
+
+[target.'cfg(windows)'.dependencies]
+webview2-com = "0.39"
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_System_Com", "Win32_UI_Shell", "Win32_UI_Shell_Common"] }
+windows-core = "0.62"
 
 [target.'cfg(windows)'.build-dependencies]
 winresource = "0.1"

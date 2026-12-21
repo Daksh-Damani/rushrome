@@ -19,6 +19,13 @@
   .d { color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; flex:1 1 0; min-width:0; }
   .d::before { content:"–"; margin-right:8px; }
   .row.url .d, .row.search .d { color:var(--accent); }
+  /* ⋮ menu */
+  body.menu { border-top:1px solid var(--line); border-radius:10px; padding:6px 0; box-shadow:0 6px 24px rgba(0,0,0,.18); }
+  body.menu .row { height:32px; padding:0 16px; justify-content:space-between; }
+  body.menu .row .t { flex:1; }
+  body.menu .row .d { flex:none; color:var(--muted); font-size:12px; }
+  body.menu .row .d::before { content:none; }
+  .sep { height:1px; margin:4px 0; background:var(--line); }
 </style>
 </head>
 <body>
@@ -35,13 +42,16 @@ const ICON = {
 let sel = 0;
 window.show = s => {
   document.documentElement.classList.toggle('dark', s.dark);
-  sel = 0;
-  list.innerHTML = s.items.map((it, i) => `<div class="row ${it.kind} ${i === 0 ? 'sel' : ''}" data-i="${i}">
+  document.body.classList.toggle('menu', !!s.menu);
+  sel = s.menu ? -1 : 0;
+  list.innerHTML = s.items.map((it, i) => it.kind === 'sep' ? '<div class="sep"></div>'
+    : s.menu ? `<div class="row" data-i="${i}"><span class="t">${esc(it.title)}</span><span class="d">${esc(it.detail)}</span></div>`
+    : `<div class="row ${it.kind} ${i === 0 ? 'sel' : ''}" data-i="${i}">
     <span class="ic">${ICON[it.kind] || ICON.url}</span><span class="t">${esc(it.title)}</span><span class="d">${esc(it.detail)}</span></div>`).join('');
 };
 window.select = i => {
   sel = i;
-  list.querySelectorAll('.row').forEach((r, j) => r.classList.toggle('sel', j === i));
+  list.querySelectorAll('.row').forEach(r => r.classList.toggle('sel', +r.dataset.i === i));
 };
 // mousedown, not click: the address bar loses focus as soon as the press lands here.
 list.addEventListener('mousedown', e => {

@@ -49,18 +49,27 @@
       .menu hr { border:0; border-top:1px solid var(--line); margin:4px 0; }
       .scrim { position:fixed; inset:0; }
       .scrim[hidden] { display:none; }
+      .find { display:none; }
+      .finding .bar > :not(.find) { display:none; }
+      .finding .find { display:flex; flex:1; align-items:center; gap:2px; min-width:0; }
+      .find input { all:unset; flex:1; min-width:0; height:40px; border-radius:20px; background:var(--pill); padding:0 14px; font-size:15px; color:var(--fg); }
+      .find .n { color:var(--muted); font-size:13px; padding:0 6px; white-space:nowrap; }
+      .find .n.none { color:#d93025; }
     </style>
     <div class="wrap">
       <div class="scrim" hidden></div>
       <div class="menu" hidden>
         <button class="row" data-a="newTab">New tab</button>
+        <button class="row" data-a="reopenTab" data-reopen>Reopen closed tab</button>
         <button class="row" data-a="forward">Forward</button>
+        <button class="row" data-a="find">Find in page</button>
         <button class="row" data-a="toggleBookmark" data-bm>Bookmark this page</button>
         <hr>
         <button class="row" data-a="open" data-page="bookmarks">Bookmarks</button>
         <button class="row" data-a="open" data-page="history">History</button>
         <button class="row" data-a="open" data-page="downloads">Downloads</button>
         <hr>
+        <button class="row" data-a="toggleAds" data-ads>Allow ads on this site</button>
         <button class="row" data-a="toggleTheme" data-theme>Dark mode</button>
         <button class="row" data-a="open" data-page="settings">Settings</button>
       </div>
@@ -70,18 +79,43 @@
         <button data-a="reload" aria-label="Reload">${svg('reload')}</button>
         <button class="tabs" data-a="tabs" aria-label="Tabs"><b>1</b></button>
         <button data-a="menu" aria-label="Menu">${svg('more')}</button>
+        <div class="find">
+          <input type="search" placeholder="Find in page" enterkeyhint="search">
+          <span class="n"></span>
+          <button data-f="-1" aria-label="Previous"><svg viewBox="0 0 24 24"><path d="m18 15-6-6-6 6"/></svg></button>
+          <button data-f="1" aria-label="Next"><svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></button>
+          <button data-f="x" aria-label="Close find"><svg viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+        </div>
       </div>
     </div>`;
     const $ = s => root.querySelector(s);
     const menu = $('.menu'), scrim = $('.scrim'), bar = $('.bar');
     const closeMenu = () => { menu.hidden = true; scrim.hidden = true; };
     scrim.addEventListener('click', closeMenu);
+    // Find in page (window.__rushFind comes from ui/find.js).
+    const fin = $('.find input'), fcount = $('.find .n');
+    const find = step => {
+      if (!window.__rushFind) return;
+      const r = JSON.parse(__rushFind(fin.value, step));
+      fcount.textContent = fin.value ? (r.n ? `${r.i}/${r.n}` : '0/0') : '';
+      fcount.classList.toggle('none', !!fin.value && !r.n);
+    };
+    let ft;
+    fin.addEventListener('input', () => { clearTimeout(ft); ft = setTimeout(() => find(0), 150); });
+    fin.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); find(1); } });
+    const closeFind = () => { $('.wrap').classList.remove('finding'); window.__rushFind && __rushFind(null); fin.blur(); };
+    root.addEventListener('click', e => {
+      const f = e.target.closest('[data-f]');
+      if (!f) return;
+      if (f.dataset.f === 'x') closeFind(); else find(+f.dataset.f);
+    });
     root.addEventListener('click', e => {
       const el = e.target.closest('[data-a]');
       if (!el) return;
       const a = el.dataset.a;
       if (a === 'menu') { menu.hidden = !menu.hidden; scrim.hidden = menu.hidden; return; }
       closeMenu();
+      if (a === 'find') { $('.wrap').classList.add('finding'); bar.classList.remove('hide'); fin.focus(); if (fin.value) find(0); return; }
       if (a === 'open') post('open', { page: el.dataset.page });
       else post(a);
     });
@@ -96,7 +130,7 @@
     addEventListener('scroll', () => {
       const y = scrollY;
       if (Math.abs(y - lastY) < 8) return;
-      bar.classList.toggle('hide', y > lastY && y > 80 && menu.hidden);
+      bar.classList.toggle('hide', y > lastY && y > 80 && menu.hidden && !$('.wrap').classList.contains('finding'));
       lastY = y;
     }, { passive: true });
 
@@ -106,6 +140,9 @@
       $('[data-bm]').textContent = s.bookmarked ? 'Remove bookmark' : 'Bookmark this page';
       $('[data-bm]').style.display = internal ? 'none' : '';
       $('[data-theme]').textContent = s.dark ? 'Light mode' : 'Dark mode';
+      $('[data-ads]').style.display = s.ads && !internal ? '' : 'none';
+      $('[data-ads]').textContent = s.ads === 'allowed' ? 'Block ads on this site' : 'Allow ads on this site';
+      $('[data-reopen]').style.display = s.canReopen ? '' : 'none';
       addSpacer();
     };
     post('page', { url: location.href, title: document.title });

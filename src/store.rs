@@ -32,6 +32,9 @@ pub struct Download {
     /// "active", "done" or "failed".
     pub state: String,
     pub started_at: u64,
+    /// Started in a private window: shown until the app quits, never saved.
+    #[serde(skip)]
+    pub private: bool,
 }
 
 impl Download {
@@ -50,6 +53,18 @@ pub struct Settings {
     pub search_engine: String,
     /// "light", "dark" or "system".
     pub theme: String,
+    /// What opens at start-up: "newtab", "continue" (restore last tabs) or "home".
+    pub startup: String,
+    /// Home page URL; empty means the new tab page.
+    pub homepage: String,
+    /// Download folder; empty means the system Downloads folder.
+    pub download_dir: String,
+    /// Ask where to save each download.
+    pub ask_download: bool,
+    /// Block ads and trackers.
+    pub adblock: bool,
+    /// Sites (hosts) where ads and trackers are allowed.
+    pub adblock_allow: Vec<String>,
 }
 
 impl Default for Settings {
@@ -57,8 +72,22 @@ impl Default for Settings {
         Self {
             search_engine: "google".into(),
             theme: "system".into(),
+            startup: "continue".into(),
+            homepage: String::new(),
+            download_dir: String::new(),
+            ask_download: false,
+            adblock: true,
+            adblock_allow: Vec::new(),
         }
     }
+}
+
+/// Open tabs of one window, saved so they can be restored at start-up.
+#[derive(Serialize, Deserialize, Clone, Default, PartialEq)]
+pub struct SessionWindow {
+    /// (title, url) per tab.
+    pub tabs: Vec<(String, String)>,
+    pub active: usize,
 }
 
 pub struct Engine {
@@ -80,6 +109,8 @@ pub struct Store {
     pub bookmarks: Vec<Bookmark>,
     pub settings: Settings,
     pub downloads: Vec<Download>,
+    /// Windows and tabs from the last run (see [`Settings::startup`]).
+    pub last_session: Vec<SessionWindow>,
     /// Android only (not persisted): open tabs as (title, url), and the active index.
     pub session_tabs: Vec<(String, String)>,
     pub session_active: usize,
@@ -96,7 +127,11 @@ pub fn now() -> u64 {
 impl Store {
     pub fn load() -> Self {
         // Android has no XDG-style data dir; use the app's private storage.
-        let dir = if cfg!(target_os = "android") {
+        // RUSHROME_DATA_DIR keeps a separate profile (testing, portable installs).
+        let custom = std::env::var_os("RUSHROME_DATA_DIR").filter(|d| !d.is_empty()).map(PathBuf::from);
+        let dir = if custom.is_some() {
+            custom
+        } else if cfg!(target_os = "android") {
             Some(PathBuf::from("/data/data/com.rushrome.browser/files"))
         } else {
             dirs::data_dir().map(|d| d.join("rushrome"))
@@ -118,6 +153,7 @@ impl Store {
             bookmarks: parse(read("bookmarks.json")),
             settings: parse(read("settings.json")),
             downloads,
+            last_session: parse(read("session.json")),
             session_tabs: Vec::new(),
             session_active: 0,
             dir,
@@ -143,12 +179,43 @@ impl Store {
     pub fn save_settings(&self) {
         self.write("settings.json", &self.settings);
     }
+    pub fn save_session(&mut self, windows: Vec<SessionWindow>) {
+        if windows != self.last_session {
+            self.last_session = windows;
+            self.write("session.json", &self.last_session);
+        }
+    }
+
+    /// Removes history and finished downloads from the last `secs` seconds
+    /// (everything when `secs` is 0).
+    pub fn clear_since(&mut self, secs: u64, history: bool, downloads: bool) {
+        let cutoff = if secs == 0 { 0 } else { now().saturating_sub(secs) };
+        if history {
+            self.history.retain(|h| h.visited_at < cutoff);
+            self.save_history();
+        }
+        if downloads {
+            self.downloads.retain(|d| d.state == "active" || d.started_at < cutoff);
+            self.save_downloads();
+        }
+    }
+
+    /// The page the home button and "home" start-up option open.
+    pub fn home_url(&self) -> String {
+        if self.settings.homepage.trim().is_empty() {
+            crate::pages::internal_url("newtab")
+        } else {
+            crate::omnibox::resolve(self, &self.settings.homepage)
+        }
+    }
+
     pub fn save_downloads(&self) {
-        self.write("downloads.json", &self.downloads);
+        let keep: Vec<&Download> = self.downloads.iter().filter(|d| !d.private).collect();
+        self.write("downloads.json", &keep);
     }
 
     #[cfg(not(target_os = "android"))] // Android downloads go through DownloadManager
-    pub fn start_download(&mut self, url: &str, path: &str) -> u64 {
+    pub fn start_download(&mut self, url: &str, path: &str, private: bool) -> u64 {
         let id = self.downloads.iter().map(|d| d.id).max().unwrap_or(0) + 1;
         self.downloads.push(Download {
             id,
@@ -156,6 +223,7 @@ impl Store {
             path: path.to_string(),
             state: "active".into(),
             started_at: now(),
+            private,
         });
         self.save_downloads();
         id

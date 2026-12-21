@@ -104,6 +104,15 @@ pub fn serve(store: &Arc<Mutex<Store>>, req: Request<Vec<u8>>) -> Response<Cow<'
                 "engine": store.settings.search_engine,
                 "theme": store.settings.theme,
                 "engines": ENGINES.iter().map(|e| json!({"key": e.key, "name": e.name})).collect::<Vec<_>>(),
+                "startup": store.settings.startup,
+                "homepage": store.settings.homepage,
+                "downloadDir": store.settings.download_dir,
+                "defaultDownloadDir": dirs::download_dir().map(|d| d.to_string_lossy().into_owned()).unwrap_or_default(),
+                "askDownload": store.settings.ask_download,
+                "adblock": store.settings.adblock,
+                "allow": store.settings.adblock_allow,
+                "blockDomains": crate::adblock::domains().count(),
+                "android": cfg!(target_os = "android"),
             }),
             SETTINGS,
         ),
@@ -159,6 +168,15 @@ input:focus { border-color:var(--accent); background:var(--bg); }
 .opt { display:flex; align-items:center; gap:10px; padding:10px 14px; border-top:1px solid var(--line); cursor:pointer; }
 .opt:first-child { border-top:0; }
 .opt:hover { background:var(--hover); }
+.opt .grow { flex:1; min-width:0; }
+.opt .sub { color:var(--muted); font-size:12px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.opt input[type=text] { padding:7px 14px; }
+select { font:inherit; color:var(--fg); background:var(--card); border:1px solid var(--line); border-radius:8px; padding:6px 10px; }
+input[type=radio], input[type=checkbox] { accent-color:var(--accent); width:16px; height:16px; margin:0; flex:none; }
+.bar { height:4px; border-radius:2px; background:var(--line); overflow:hidden; width:100%; margin-top:4px; }
+.bar i { display:block; height:100%; width:0; background:var(--accent); transition:width .4s; }
+.bar.indet i { width:30%; animation:indet 1.2s ease-in-out infinite; }
+@keyframes indet { from { margin-left:-30%; } to { margin-left:100%; } }
 "#;
 
 const NEWTAB: &str = r#"
@@ -251,20 +269,76 @@ const BOOKMARKS: &str = r#"
 const SETTINGS: &str = r#"
 <main>
  <h1>Settings</h1>
+ <h2>On start-up</h2>
+ <div class="list" id="startup"></div>
+ <h2>Home page</h2>
+ <div class="list"><div class="opt"><input type="text" id="home" placeholder="New Tab page" autocomplete="off" spellcheck="false"></div></div>
  <h2>Search engine</h2>
  <div class="list" id="engines"></div>
  <h2>Appearance</h2>
  <div class="list" id="themes"></div>
- <h2>Privacy</h2>
- <div class="list"><div class="opt" id="clear">Clear browsing history</div></div>
+ <div id="dlbox">
+  <h2>Downloads</h2>
+  <div class="list">
+   <div class="opt"><div class="grow"><div>Location</div><div class="sub" id="dldir"></div></div>
+     <button id="dlreset" hidden>Reset</button><button id="dlchange">Change</button></div>
+   <label class="opt"><input type="checkbox" id="ask"> Ask where to save each file before downloading</label>
+  </div>
+ </div>
+ <h2>Ad &amp; tracker blocking</h2>
+ <div class="list">
+  <label class="opt"><input type="checkbox" id="adblock"><div class="grow"><div>Block ads and trackers</div>
+    <div class="sub" id="adsub"></div></div></label>
+  <div id="allow"></div>
+ </div>
+ <h2>Clear browsing data</h2>
+ <div class="list">
+  <div class="opt">Time range <select id="range">
+    <option value="3600">Last hour</option><option value="86400">Last 24 hours</option>
+    <option value="604800">Last 7 days</option><option value="2419200">Last 4 weeks</option>
+    <option value="0" selected>All time</option></select></div>
+  <label class="opt"><input type="checkbox" id="cHistory" checked> Browsing history</label>
+  <label class="opt" id="cDlRow"><input type="checkbox" id="cDownloads" checked> Download list <span class="sub">(files stay on disk)</span></label>
+  <label class="opt"><input type="checkbox" id="cCookies"><div class="grow"><div>Cookies, site data and cached files</div>
+    <div class="sub">Signs you out of most sites. Always clears everything, whatever the time range.</div></div></label>
+  <div class="opt" style="justify-content:flex-end"><button id="clear">Clear data</button></div>
+ </div>
 </main>
 <script>
- engines.innerHTML = DATA.engines.map(e => `<label class="opt"><input type="radio" name="e" value="${e.key}" ${e.key===DATA.engine?'checked':''}> ${esc(e.name)}</label>`).join('');
- themes.innerHTML = [['system','Use system setting'],['light','Light'],['dark','Dark']].map(([k,n]) =>
-   `<label class="opt"><input type="radio" name="t" value="${k}" ${k===DATA.theme?'checked':''}> ${n}</label>`).join('');
+ const radios = (el, name, items, cur) => el.innerHTML = items.map(([k, n]) =>
+   `<label class="opt"><input type="radio" name="${name}" value="${esc(k)}" ${k===cur?'checked':''}> ${esc(n)}</label>`).join('');
+ radios(startup, 's', [['newtab','Open the New Tab page'],['continue','Continue where you left off'],['home','Open the home page']], DATA.startup);
+ radios(engines, 'e', DATA.engines.map(e => [e.key, e.name]), DATA.engine);
+ radios(themes, 't', [['system','Use system setting'],['light','Light'],['dark','Dark']], DATA.theme);
+ startup.onchange = e => post('setStartup', {value: e.target.value});
  engines.onchange = e => post('setEngine', {key: e.target.value});
  themes.onchange = e => post('setTheme', {value: e.target.value});
- clear.onclick = () => { if (confirm('Clear all browsing history?')) post('clearHistory'); };
+ home.value = DATA.homepage;
+ home.onchange = () => post('setHomepage', {value: home.value});
+ home.onkeydown = e => { if (e.key === 'Enter') home.blur(); };
+
+ if (DATA.android) { dlbox.remove(); cDlRow.remove(); }
+ else {
+   dldir.textContent = DATA.downloadDir || DATA.defaultDownloadDir;
+   dlreset.hidden = !DATA.downloadDir;
+   dlchange.onclick = () => post('chooseDownloadDir');
+   dlreset.onclick = () => post('resetDownloadDir');
+   ask.checked = DATA.askDownload;
+   ask.onchange = () => post('setAskDownload', {value: ask.checked});
+ }
+
+ adblock.checked = DATA.adblock;
+ adsub.textContent = `Blocks ${DATA.blockDomains} known ad and tracking networks when other sites load them.`;
+ adblock.onchange = () => post('setAdblock', {value: adblock.checked});
+ allow.innerHTML = DATA.allow.map(h => `<div class="opt"><span class="grow">Allowed on <b>${esc(h)}</b></span>
+   <button class="x" style="visibility:visible" title="Block ads on this site again" data-h="${esc(h)}">✕</button></div>`).join('');
+ allow.onclick = e => { const b = e.target.closest('[data-h]'); if (b) post('removeAllow', {host: b.dataset.h}); };
+
+ clear.onclick = () => {
+   const d = { range: +range.value, history: cHistory.checked, downloads: !!(window.cDownloads && cDownloads.checked), cookies: cCookies.checked };
+   if (!d.history && !d.downloads && !d.cookies) return;
+   if (confirm('Clear the selected browsing data? This cannot be undone.')) post('clearData', d);
+ };
 </script>
 "#;
 
@@ -281,17 +355,32 @@ const DOWNLOADS: &str = r#"
    out.innerHTML = '<div class="empty">Files you download are saved to your Downloads folder.<br>Open the <b>Files</b> or <b>Downloads</b> app to see them.</div>';
  } else {
    const st = d => d.state === 'active' ? 'Downloading…' : d.state === 'failed' ? 'Failed' : '';
+   const size = n => n < 1e3 ? n + ' B' : n < 1e6 ? (n/1e3).toFixed(0) + ' KB' : n < 1e9 ? (n/1e6).toFixed(1) + ' MB' : (n/1e9).toFixed(2) + ' GB';
    out.innerHTML = !DATA.downloads.length ? '<div class="empty">Files you download appear here</div>'
      : '<div class="list">' + DATA.downloads.map(d => `<div class="row">
        <span class="time">${new Date(d.started_at*1000).toLocaleDateString(undefined,{month:'short',day:'numeric'})}</span>
        <div class="main" style="flex-direction:column;gap:2px;align-items:flex-start">
          <span class="t" style="${d.state==='failed'?'text-decoration:line-through;opacity:.6':''}">${esc(d.name)}</span>
-         <span class="h">${esc(st(d) || host(d.url))}</span></div>
+         <span class="h" id="h${d.id}">${esc(st(d) || host(d.url))}</span>
+         ${d.state==='active' ? `<div class="bar indet" id="b${d.id}"><i></i></div>` : ''}</div>
        ${d.state==='done' ? `<button data-a="openDownload" data-id="${d.id}">Open</button>
          <button data-a="showDownload" data-id="${d.id}">Show in folder</button>` : ''}</div>`).join('') + '</div>';
    out.onclick = e => { const b = e.target.closest('[data-a]'); if (b) post(b.dataset.a, {id: +b.dataset.id}); };
    clear.onclick = () => post('clearDownloads');
-   if (DATA.downloads.some(d => d.state === 'active')) setTimeout(() => location.reload(), 1500);
+   // Live progress pushed by the browser: {id: {got, total}}.
+   window.setProgress = p => {
+     for (const [id, {got, total}] of Object.entries(p)) {
+       const h = document.getElementById('h' + id), b = document.getElementById('b' + id);
+       if (!h || !b) continue;
+       if (total) {
+         const pct = Math.min(100, Math.floor(got / total * 100));
+         h.textContent = `${pct}% · ${size(got)} of ${size(total)}`;
+         b.classList.remove('indet'); b.firstChild.style.width = pct + '%';
+       } else {
+         h.textContent = `${size(got)} downloaded`;
+       }
+     }
+   };
  }
 </script>
 "#;

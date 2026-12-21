@@ -26,17 +26,27 @@ pub struct Suggestions {
     pub inline: Option<String>,
 }
 
+/// The host part of `t` is a full IPv4 address as typed ("10.0.2.2:8765/x"),
+/// or a bracketed IPv6 one. ("100" is a search, not 0.0.0.100.)
+fn is_ip(t: &str) -> bool {
+    if t.starts_with('[') {
+        return t[1..].split(']').next().is_some_and(|h| h.parse::<std::net::Ipv6Addr>().is_ok());
+    }
+    let host = t.split(['/', ':', '?', '#']).next().unwrap_or("");
+    host.parse::<std::net::Ipv4Addr>().is_ok()
+}
+
 /// Returns true when `t` looks like a host name or IP (no scheme, no spaces).
 fn looks_like_host(t: &str) -> bool {
     let lower = t.to_ascii_lowercase();
     if lower.starts_with("localhost") || lower.starts_with("127.0.0.1") {
         return true;
     }
-    let Ok(u) = url::Url::parse(&format!("https://{t}")) else { return false };
-    let Some(host) = u.host_str() else { return false };
-    if host.parse::<std::net::IpAddr>().is_ok() || host.starts_with('[') {
+    if is_ip(t) {
         return true;
     }
+    let Ok(u) = url::Url::parse(&format!("https://{t}")) else { return false };
+    let Some(host) = u.host_str() else { return false };
     let tld = host.rsplit('.').next().unwrap_or("");
     host.contains('.') && tld.len() >= 2 && tld.chars().all(|c| c.is_ascii_alphabetic())
 }
@@ -59,8 +69,9 @@ pub fn resolve(store: &Store, input: &str) -> String {
         return t.to_string();
     }
     if !t.contains(char::is_whitespace) && looks_like_host(t) {
-        let local = lower.starts_with("localhost") || lower.starts_with("127.0.0.1");
-        return format!("{}://{t}", if local { "http" } else { "https" });
+        // Local servers and bare IP addresses rarely have certificates.
+        let plain = lower.starts_with("localhost") || is_ip(t);
+        return format!("{}://{t}", if plain { "http" } else { "https" });
     }
     store.search_url(t)
 }
@@ -181,4 +192,22 @@ pub fn suggest(store: &Store, input: &str) -> Suggestions {
         });
     }
     Suggestions { items, inline }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{is_ip, looks_like_host};
+
+    #[test]
+    fn hosts_and_searches() {
+        assert!(!looks_like_host("100"));
+        assert!(!looks_like_host("1.5"));
+        assert!(looks_like_host("10.0.2.2:8765"));
+        assert!(looks_like_host("192.168.1.1/admin"));
+        assert!(looks_like_host("[::1]:8080"));
+        assert!(looks_like_host("github.com"));
+        assert!(looks_like_host("localhost:3000"));
+        assert!(!looks_like_host("rust"));
+        assert!(is_ip("10.0.2.2:8765") && !is_ip("github.com"));
+    }
 }

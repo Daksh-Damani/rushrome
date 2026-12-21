@@ -6,7 +6,10 @@
 //! switched to. Built-in pages (rushrome://omnibox, tabs, history, …) handle
 //! everything that touches private data.
 
-use crate::{omnibox, pages, store::Store};
+use crate::{
+    omnibox, pages,
+    store::{SessionWindow, Store},
+};
 use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
 use tao::{
@@ -25,6 +28,8 @@ enum UserEvent {
 struct Mobile {
     view: WebView,
     store: Arc<Mutex<Store>>,
+    /// URLs of recently closed tabs, for "Reopen closed tab".
+    closed: Vec<String>,
 }
 
 /// Built-in pages that are part of the browser UI, not tab content.
@@ -36,7 +41,12 @@ impl Mobile {
     fn push_state(&self) {
         let st = self.store.lock().unwrap();
         let url = st.session_tabs.get(st.session_active).map(|t| t.1.clone()).unwrap_or_default();
+        let host = url::Url::parse(&url).ok().and_then(|u| u.host_str().map(str::to_string)).unwrap_or_default();
+        let host = host.strip_prefix("www.").unwrap_or(&host);
         let state = json!({
+            "ads": if !url.starts_with("http") || pages::page_of(&url).is_some() || !st.settings.adblock { "" }
+                   else if st.settings.adblock_allow.iter().any(|h| h == host) { "allowed" } else { "blocked" },
+            "canReopen": !self.closed.is_empty(),
             "tabs": st.session_tabs.len(),
             "bookmarked": st.is_bookmarked(&url),
             "dark": st.settings.theme == "dark",
@@ -70,6 +80,23 @@ impl Mobile {
         self.load(&url, false);
     }
 
+    /// Saves the open tabs so they can be restored at the next start.
+    fn save_session(&self) {
+        let mut st = self.store.lock().unwrap();
+        let w = SessionWindow { tabs: st.session_tabs.clone(), active: st.session_active };
+        st.save_session(vec![w]);
+    }
+
+    fn reopen_closed(&mut self) {
+        let Some(url) = self.closed.pop() else { return };
+        {
+            let mut st = self.store.lock().unwrap();
+            st.session_tabs.push((String::new(), url.clone()));
+            st.session_active = st.session_tabs.len() - 1;
+        }
+        self.load(&url, false);
+    }
+
     fn handle_ipc(&mut self, origin: &str, body: &str) {
         let Ok(msg) = serde_json::from_str::<Value>(body) else { return };
         let s = |k: &str| msg[k].as_str().unwrap_or("").to_string();
@@ -79,7 +106,8 @@ impl Mobile {
         match ty {
             "page" => {
                 let url = s("url");
-                if !is_ui_page(&url) {
+                // Skip the engine's own error pages; keep the address that failed.
+                if !is_ui_page(&url) && !url.starts_with("chrome-error:") && !url.starts_with("about:") {
                     let mut st = self.store.lock().unwrap();
                     let i = st.session_active;
                     if let Some(t) = st.session_tabs.get_mut(i) {
@@ -105,6 +133,7 @@ impl Mobile {
                 return;
             }
             "newTab" => return self.new_tab(),
+            "reopenTab" => return self.reopen_closed(),
             "omnibox" | "tabs" => return self.load(&pages::internal_url(ty), false),
             "open" => {
                 let page = s("page");
@@ -121,6 +150,22 @@ impl Mobile {
                     st.toggle_bookmark(&url, &title);
                 }
                 self.push_state();
+                return;
+            }
+            "toggleAds" => {
+                let url = self.current_url();
+                if let Some(host) = url::Url::parse(&url).ok().and_then(|u| u.host_str().map(str::to_string)) {
+                    let host = host.strip_prefix("www.").unwrap_or(&host).to_string();
+                    let mut st = self.store.lock().unwrap();
+                    let list = &mut st.settings.adblock_allow;
+                    if let Some(i) = list.iter().position(|h| *h == host) {
+                        list.remove(i);
+                    } else {
+                        list.push(host);
+                    }
+                    st.save_settings();
+                }
+                let _ = self.view.reload();
                 return;
             }
             "toggleTheme" => {
@@ -173,7 +218,13 @@ impl Mobile {
                     let mut st = self.store.lock().unwrap();
                     let i = msg["index"].as_u64().unwrap_or(0) as usize;
                     if i < st.session_tabs.len() {
-                        st.session_tabs.remove(i);
+                        let (_, url) = st.session_tabs.remove(i);
+                        if pages::page_of(&url).is_none() {
+                            self.closed.push(url);
+                            if self.closed.len() > 25 {
+                                self.closed.remove(0);
+                            }
+                        }
                         if st.session_tabs.is_empty() {
                             st.session_tabs.push((String::new(), pages::internal_url("newtab")));
                         }
@@ -184,10 +235,26 @@ impl Mobile {
                 }
                 let _ = self.view.reload();
             }
-            "deleteHistory" | "clearHistory" | "removeBookmark" | "setEngine" | "setTheme" | "clearDownloads" => {
+            "deleteHistory" | "clearHistory" | "removeBookmark" | "setEngine" | "setTheme" | "clearDownloads"
+            | "setStartup" | "setHomepage" | "setAdblock" | "removeAllow" | "clearData" => {
                 {
                     let mut st = self.store.lock().unwrap();
                     match ty {
+                        "setStartup" => st.settings.startup = s("value"),
+                        "setHomepage" => st.settings.homepage = s("value").trim().to_string(),
+                        // MainActivity's AdBlockClient picks these up from settings.json.
+                        "setAdblock" => st.settings.adblock = msg["value"].as_bool().unwrap_or(true),
+                        "removeAllow" => {
+                            let host = s("host");
+                            st.settings.adblock_allow.retain(|h| *h != host);
+                        }
+                        "clearData" => {
+                            let flag = |k: &str| msg[k].as_bool().unwrap_or(false);
+                            st.clear_since(msg["range"].as_u64().unwrap_or(0), flag("history"), false);
+                            if flag("cookies") {
+                                let _ = self.view.clear_all_browsing_data();
+                            }
+                        }
                         "deleteHistory" => st.delete_history(&s("url"), msg["visited_at"].as_u64().unwrap_or(0)),
                         "clearHistory" => st.clear_history(),
                         "removeBookmark" => st.remove_bookmark(&s("url")),
@@ -196,10 +263,10 @@ impl Mobile {
                             st.settings.search_engine = s("key");
                             st.save_settings();
                         }
-                        _ => {
-                            st.settings.theme = s("value");
-                            st.save_settings();
-                        }
+                        _ => st.settings.theme = s("value"),
+                    }
+                    if ty.starts_with("set") || ty == "removeAllow" {
+                        st.save_settings();
                     }
                 }
                 let _ = self.view.reload();
@@ -233,19 +300,27 @@ pub fn run() {
     let window = WindowBuilder::new().build(&event_loop).expect("failed to create window");
 
     let store = Arc::new(Mutex::new(Store::load()));
-    {
+    let start_url = {
         let mut st = store.lock().unwrap();
-        st.session_tabs = vec![(String::new(), pages::internal_url("newtab"))];
-        st.session_active = 0;
-    }
+        let last = st.last_session.first().cloned().unwrap_or_default();
+        if st.settings.startup == "continue" && !last.tabs.is_empty() {
+            st.session_active = last.active.min(last.tabs.len() - 1);
+            st.session_tabs = last.tabs;
+        } else {
+            let url = if st.settings.startup == "home" { st.home_url() } else { pages::internal_url("newtab") };
+            st.session_tabs = vec![(String::new(), url)];
+            st.session_active = 0;
+        }
+        st.session_tabs[st.session_active].1.clone()
+    };
 
     let view = {
         let store = store.clone();
         let (p1, p2, p3) = (proxy.clone(), proxy.clone(), proxy.clone());
         WebViewBuilder::new()
-            .with_url(pages::internal_url("newtab"))
+            .with_url(start_url)
             .with_devtools(true) // inspect with chrome://inspect on a computer
-            .with_initialization_script(include_str!("../ui/mobile_toolbar.js"))
+            .with_initialization_script(concat!(include_str!("../ui/find.js"), "\n", include_str!("../ui/mobile_toolbar.js")))
             .with_custom_protocol(pages::SCHEME.into(), move |_id, req| pages::serve(&store, req))
             .with_ipc_handler(move |req: Request<String>| {
                 let origin = req.uri().to_string();
@@ -263,12 +338,13 @@ pub fn run() {
             .expect("failed to create webview")
     };
 
-    let mut app = Mobile { view, store };
+    let mut app = Mobile { view, store, closed: Vec::new() };
     event_loop.run(move |event, _, control_flow| {
         *control_flow = ControlFlow::Wait;
         let _keep_window = &window;
         if let Event::UserEvent(ev) = event {
             app.handle(ev);
+            app.save_session();
         }
     });
 }

@@ -1650,15 +1650,24 @@ dependencies = [
 
 [[package]]
 name = "rushrome"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
+ "block2",
  "dirs 6.0.0",
  "gtk",
  "muda",
+ "objc2",
+ "objc2-app-kit",
+ "objc2-foundation",
+ "objc2-web-kit",
  "serde",
  "serde_json",
  "tao",
  "url",
+ "webkit2gtk",
+ "webview2-com",
+ "windows",
+ "windows-core",
  "winresource",
  "wry",
 ]

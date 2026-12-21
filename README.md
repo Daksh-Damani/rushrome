@@ -18,15 +18,17 @@ Android, instead of hundreds of megabytes.
 
 ## Install
 
-Every push to `main` is built for all platforms by GitHub Actions. Open the
-latest run under **Actions › Build** and download the artifact for your system.
+Download the latest version from the repository's **Releases** page. Each
+push to `main` rebuilds the release for the current version. Linux builds
+aren't in the release yet: get them from the latest run under
+**Actions › Build** (the `rushrome-Linux` artifact).
 
-| System | Artifact | How to install |
+| System | File | How to install |
 |---|---|---|
-| macOS (Apple Silicon) | `Rushrome-macos.zip` | Unzip and drag `Rushrome.app` to Applications. The app isn't notarized, so the first time, right-click it › **Open** › **Open**. |
+| macOS (Apple Silicon) | `Rushrome-macos-arm64.dmg` (or the `.zip` with `Rushrome.app`) | Open the DMG and drag Rushrome to Applications. The app isn't notarized, so the first time macOS blocks it: open **System Settings › Privacy & Security** and click **Open Anyway**. |
 | Windows 10/11 (x64) | `rushrome-windows-x64.exe` | Run it. No installer is needed; WebView2 is already part of Windows 10 and 11. |
-| Linux (x64) | `rushrome-linux-x64.tar.gz` | Install WebKitGTK (`sudo apt install libwebkit2gtk-4.1-0`), unpack, run `./rushrome`. For a menu entry, move `rushrome` to `~/.local/bin`, `rushrome.png` to `~/.local/share/icons`, and `rushrome.desktop` to `~/.local/share/applications`. |
-| Android 7+ | `app-arm64-v8a-release.apk` | Copy to your phone and open it; allow "install unknown apps" when asked. Use the `x86_64` APK only for emulators. |
+| Linux (x64) | `rushrome-linux-x64.tar.gz` (from Actions) | Install WebKitGTK (`sudo apt install libwebkit2gtk-4.1-0`), unpack, run `./rushrome`. For a menu entry, move `rushrome` to `~/.local/bin`, `rushrome.png` to `~/.local/share/icons`, and `rushrome.desktop` to `~/.local/share/applications`. |
+| Android 7+ | `rushrome-android-arm64-v8a.apk` | Copy to your phone and open it; allow "install unknown apps" when asked. Use the `x86_64` APK only for emulators. |
 
 You can also open pages straight from the command line:
 `rushrome example.com "rust tutorials"` opens one tab per argument (a URL
@@ -39,21 +41,31 @@ or a search).
 ```
 ┌───────────────────────────────────────────────────────────────────────────┐
 │ ● ● ●  [ Tab ✕ ][ Tab ✕ ]  +                                              │ ← tabs
-│ ←  →  ⟳  ⌂  [ 🔒 Search Google or type a URL            ☆ ]  ☀ ↺ ▮ ⤓ </> ⚙ – │ ← toolbar
-│ ★ Bookmark  ★ Bookmark  ★ Bookmark                                        │ ← bookmarks bar
+│ ←  →  ⟳  ⌂  [ 🔒 Search Google or type a URL     110% 🛡 ☆ ]  ☀ ↺ ▮ ⤓ </> ⚙ ⋮ – │ ← toolbar
+│ ★ Bookmark  ★ Bookmark  ★ Bookmark                     (or the find bar) │ ← bookmarks bar
 ├───────────────────────────────────────────────────────────────────────────┤
 │                               web page                                    │
 ```
 
-Toolbar buttons, left to right: back, forward, reload, new tab page, address
-bar (with ☆ to bookmark), dark/light mode, history, bookmarks, downloads (shown
-once you have downloaded something), developer tools, settings, minimize.
+Toolbar buttons, left to right: back, forward, reload, home, address bar,
+dark/light mode, history, bookmarks, downloads (shown once you have downloaded
+something), developer tools, settings, the ⋮ menu, minimize.
+
+Inside the address bar: the page's zoom level (only when it isn't 100%; click
+to reset), the 🛡 ad blocker shield, and ☆ to bookmark.
+
+The **⋮ menu** has: new tab, new window, new private window, reopen closed
+tab, history, downloads, bookmarks, find in page, zoom, allow/block ads on
+this site, developer tools and settings.
 
 ### Tabs
 
 - **New tab**: the **+** button, or ⌘T / Ctrl+T.
-- **Close a tab**: its **✕**, a middle-click on it, or ⌘W / Ctrl+W. Closing the last tab leaves you a fresh new tab.
+- **Close a tab**: its **✕**, a middle-click on it, or ⌘W / Ctrl+W. Closing the last tab of a window closes the window (in the last window you get a fresh new tab instead).
+- **Reopen a closed tab**: ⇧⌘T / Ctrl+Shift+T, or **⋮ › Reopen closed tab**. Press it again to go further back (up to 25 tabs). Tabs from a window you closed come back too.
+- **Reorder**: drag a tab left or right along the tab strip.
 - **Switch**: click a tab, or Ctrl+Tab / Ctrl+Shift+Tab.
+- **Restore after restart**: by default Rushrome reopens the windows and tabs you had open when you quit. Only the tab you were on loads straight away; the others load when you click them, so start-up stays fast. Change this in **Settings › On start-up**.
 - Links that try to open a new window open in a new tab instead.
 - To save memory, only the 6 most recently used tabs stay loaded. Older ones keep their title and address and reload when you click them.
 
@@ -64,6 +76,40 @@ once you have downloaded something), developer tools, settings, minimize.
 - If you have been to a site before, it completes inline: type `git` and it fills in `github.com`. Keep typing to ignore it, or press Enter to go there.
 - ⌘+Enter / Ctrl+Enter opens the result in a new tab. Esc closes the list.
 - Suggestions come only from your own history and bookmarks on your device. Nothing you type is sent anywhere until you press Enter.
+
+### Windows and private windows
+
+- **New window**: ⌘N / Ctrl+N or **⋮ › New window**.
+- **New private window**: ⇧⌘N / Ctrl+Shift+N or **⋮ › New private window**. Private windows are dark purple and say **Private** in the tab strip.
+- In a private window, pages are **not** added to history, cookies and site data are thrown away when the tab closes, tabs aren't restored after a restart, and downloads are shown in the downloads list only until you quit (the files themselves stay in your Downloads folder).
+- Private browsing hides your activity from other people using this device. It doesn't hide it from the sites you visit, your employer or your internet provider.
+- On macOS and Linux each private tab has its own cookies, so signing in to a site in one private tab doesn't sign you in to it in another. On Windows, private tabs share their cookies until the last private window closes.
+- Tabs in private windows are never unloaded to save memory (that would sign you out of their sites).
+
+### Find in page
+
+⌘F / Ctrl+F (or **⋮ › Find in page**) opens the find bar where the bookmarks
+bar is. Every match is highlighted in yellow and the current one in orange,
+with a count such as `3 of 12`. Enter or ⌘G / Ctrl+G goes to the next match,
+Shift+Enter or ⇧⌘G / Ctrl+Shift+G to the previous one, and Esc closes it.
+
+### Zoom
+
+⌘+ / Ctrl++ zooms in, ⌘− / Ctrl+− zooms out, and ⌘0 / Ctrl+0 goes back to
+100% (also in the ⋮ menu). Each tab keeps its own zoom level, from 25% to 500%.
+When a tab isn't at 100%, the level is shown in the address bar; click it to
+reset.
+
+### Ad and tracker blocking
+
+Rushrome blocks ads and trackers out of the box, using a built-in list of
+about 140 ad networks, analytics and tracking services
+(`assets/adblock/blocklist.txt`). It blocks them only when another site loads
+them: if you go to one of those sites yourself, it works normally.
+
+- The 🛡 shield in the address bar is blue while blocking is on for the site. Click it (or **⋮ › Allow ads on this site**) to allow ads on a site that doesn't work properly or that you want to support. Click again to block them again.
+- **Settings › Ad & tracker blocking** turns blocking off everywhere and lists the sites where you've allowed ads.
+- On macOS and Linux, blocking uses the engine's own content blocker (the one Safari content-blocker extensions use). On Windows and Android, Rushrome checks each request against the list before it leaves. Either way it adds no noticeable memory or CPU use, and pages usually load faster with fewer requests.
 
 ### Default search engine
 
@@ -79,13 +125,22 @@ or Ecosia. The address bar and the new tab page use your choice right away.
 ### History
 
 The history button, ⌘Y or Ctrl+H opens `rushrome://history`. Visits are
-grouped by day and searchable. Hover a row and click ✕ to remove it, or use
-**Clear browsing data** to remove everything.
+grouped by day and searchable. Hover a row and click ✕ to remove it.
+
+To remove more at once, go to **Settings › Clear browsing data**. Choose a time
+range (last hour, last 24 hours, last 7 days, last 4 weeks, or all time) and
+what to clear:
+
+- **Browsing history** from that time range.
+- **Download list** entries from that time range. The files stay on disk.
+- **Cookies, site data and cached files**. This signs you out of most sites. The engines can only clear this all at once, so it ignores the time range.
 
 ### Downloads
 
 - Files that a site sends as downloads are saved to your **Downloads** folder. If a file with that name exists, a number is added, e.g. `report (1).pdf`.
-- A message under the toolbar says when a download starts and finishes, and the download button pulses while it runs.
+- **Choose another folder** in **Settings › Downloads › Location › Change**.
+- **Ask where to save each file**: turn this on in **Settings › Downloads**, and a save dialog opens for every download, so you can choose the name and folder. Cancel the dialog to cancel the download.
+- **Progress**: a message under the toolbar says when a download starts and finishes. While it runs, the download button shows a ring that fills up. `rushrome://downloads` shows a progress bar for each download, e.g. `42% · 12.4 MB of 29.5 MB`. If the site doesn't send the file size, it shows how much has arrived so far.
 - The download button, ⌥⌘L or Ctrl+J opens `rushrome://downloads`, with **Open** and **Show in folder** for each finished file.
 
 ### Dark and light mode
@@ -99,6 +154,17 @@ that support dark mode follow it too.
 The **</>** button, ⌥⌘I or Ctrl+Shift+I opens the inspector for the current
 tab. You can also right-click any page and choose **Inspect Element**.
 
+### Start-up and home page
+
+**Settings › On start-up** chooses what opens when you start Rushrome:
+
+- **Continue where you left off** (the default): your windows and tabs from last time.
+- **Open the New Tab page**.
+- **Open the home page**: the page in **Settings › Home page**.
+
+**Settings › Home page** is also where the ⌂ button goes. Leave it empty to use
+the New Tab page.
+
 ### Minimize, full screen and windows
 
 Minimize with the – button, the window's own controls or ⌘M. On macOS, the
@@ -110,7 +176,13 @@ tabs zooms the window.
 | Action | macOS | Windows / Linux |
 |---|---|---|
 | New tab | ⌘T | Ctrl+T |
+| New window | ⌘N | Ctrl+N |
+| New private window | ⇧⌘N | Ctrl+Shift+N |
 | Close tab | ⌘W | Ctrl+W |
+| Reopen closed tab | ⇧⌘T | Ctrl+Shift+T |
+| Find in page | ⌘F | Ctrl+F |
+| Next / previous match | ⌘G / ⇧⌘G | Ctrl+G / Ctrl+Shift+G |
+| Zoom in / out / reset | ⌘+ / ⌘− / ⌘0 | Ctrl++ / Ctrl+− / Ctrl+0 |
 | Go to address bar | ⌘L | Ctrl+L |
 | Reload | ⌘R | Ctrl+R |
 | Back / forward | ⌘[ / ⌘] | toolbar buttons |
@@ -132,7 +204,7 @@ tabs zooms the window.
 | `rushrome://history` | Browsing history |
 | `rushrome://bookmarks` | Bookmark manager |
 | `rushrome://downloads` | Downloaded files |
-| `rushrome://settings` | Search engine, appearance, clear history |
+| `rushrome://settings` | Start-up, home page, search engine, appearance, downloads, ad blocking, clear browsing data |
 
 ## Android guide
 
@@ -142,9 +214,14 @@ little differently from desktop:
 - **Toolbar** at the bottom: back, address, reload, tab count, and ⋮ menu. It slides away while you scroll down and comes back when you scroll up.
 - **Address**: tap it to open a full-screen address page with suggestions from your history and bookmarks. Tap a suggestion or press Go.
 - **Tabs**: tap the number to see all tabs. Tap one to switch, ✕ to close, **+** for a new tab. A tab you switch to loads its page again; tabs aren't all kept in memory.
-- **Menu (⋮)**: new tab, forward, bookmark this page, bookmarks, history, downloads, dark/light mode, settings.
+- **Menu (⋮)**: new tab, reopen closed tab, forward, find in page, bookmark this page, bookmarks, history, downloads, allow/block ads on this site, dark/light mode, settings.
+- **Find in page**: **⋮ › Find in page** turns the toolbar into a search box with the match count and up/down arrows.
+- **Zoom**: pinch with two fingers, as in any Android browser.
+- **Tabs are restored** when you open the app again, like on desktop (change it in **Settings › On start-up**).
+- **Ad and tracker blocking** works the same as on desktop, with the same list and settings.
+- **Private windows** aren't available on Android yet, because Android gives an app one shared set of cookies for all its web views.
 - **Back**: the system back gesture goes back a page.
-- **Downloads** use Android's Download Manager: you get a notification, and files go to the Downloads folder (open them from the **Files** app).
+- **Downloads** use Android's Download Manager: its notification shows the progress, and files go to the Downloads folder (open them from the **Files** app).
 - **Dark mode** changes the toolbar and built-in pages. Websites follow your phone's own theme.
 - **Developer tools**: turn on USB debugging, connect the phone, and open `chrome://inspect` in Chrome on your computer.
 
@@ -158,10 +235,10 @@ Android Studio emulator (Medium Phone, API 36, arm64), release APK.
 
 | Platform | Size |
 |---|---|
-| macOS binary | **1.05 MB** |
-| macOS `Rushrome.app` (binary + icon) | **1.9 MB** |
+| macOS binary | **1.1 MB** |
+| macOS `Rushrome.app` (binary + icon) | **2.0 MB** |
 | Android APK, arm64 (phones) | **2.4 MB** |
-| Android APK, x86_64 (emulators) | **2.5 MB** |
+| Android APK, x86_64 (emulators) | **2.6 MB** |
 
 Windows and Linux builds are produced by CI; their sizes aren't measured yet.
 
@@ -179,7 +256,7 @@ pages run in separate WebKit processes, so the totals include them.
 
 | Situation | Rushrome process | WebKit processes | Total | CPU when idle |
 |---|---|---|---|---|
-| 1 tab, new tab page | 20 MB | 67 MB (5 processes) | **≈ 87 MB** | 0 % |
+| 1 tab, new tab page | 22 MB | 64 MB (4 processes) | **≈ 86 MB** | 0 % |
 | 5 sites open (example.com, Wikipedia, Hacker News, GitHub, rust-lang.org) | 25 MB | 378 MB (8 processes) | **≈ 403 MB** | 0 % |
 
 - Most of the memory is the pages themselves; the heaviest single page in the 5-site test used 139 MB.
@@ -255,6 +332,13 @@ Release APKs are signed with the Android debug key so they install directly.
 Add your own signing key in `android/app/build.gradle.kts` before publishing to
 a store.
 
+**Publishing a release**: set the version in `Cargo.toml` (and
+`versionName`/`versionCode` in `android/app/build.gradle.kts`), commit and push
+to `main`. GitHub Actions builds every platform and publishes release
+`v<version>` (creating its tag) with the macOS DMG and zip, the Windows `.exe`
+and the Android APKs. Pushing again without changing the version replaces that
+release's files. For a local DMG: `scripts/bundle-macos.sh --dmg`.
+
 **Icons**: everything is generated from `assets/logo.svg`. After changing the
 logo, regenerate them (needs `cargo install resvg`):
 ```bash
@@ -263,7 +347,8 @@ python3 scripts/make-icons.py
 
 ## Your data
 
-History, bookmarks, downloads and settings are plain JSON files on your device:
+History, bookmarks, downloads, settings and your open tabs (`session.json`)
+are plain JSON files on your device:
 
 | System | Folder |
 |---|---|
@@ -282,20 +367,27 @@ chose, and the sites' own icons for tabs and bookmarks.
 - **Windows: nothing happens on start**: install the [WebView2 runtime](https://developer.microsoft.com/microsoft-edge/webview2/) (only needed on old Windows 10 installs).
 - **Linux: error about `libwebkit2gtk-4.1`**: install WebKitGTK 4.1 (`libwebkit2gtk-4.1-0` on Debian/Ubuntu, `webkit2gtk4.1` on Fedora).
 - **A site looks broken or says the browser is unsupported**: try it in Safari (macOS), Edge (Windows) or GNOME Web (Linux); Rushrome uses the same engine, so the result will be the same.
+- **A site doesn't work properly**: try allowing ads on it with the 🛡 shield. Some sites break when their trackers are blocked.
 - **Start over**: quit Rushrome and delete the data folder listed above.
+- **A separate profile**: set `RUSHROME_DATA_DIR` to another folder before starting Rushrome (for example `RUSHROME_DATA_DIR=~/rushrome-test rushrome`), and it uses that folder for all its data instead.
 
 ## Project layout
 
 | Path | What it is |
 |---|---|
-| `src/desktop.rs` | Desktop browser: window, tabs, suggestions popup, downloads, menus |
+| `src/desktop.rs` | Desktop browser: windows, tabs, private windows, suggestions and ⋮ menu popup, find, zoom, downloads, menus |
+| `src/adblock.rs` | Ad and tracker blocker, using each engine's own content blocker |
+| `src/native.rs` | Native save/folder dialogs and download progress, per platform |
 | `src/mobile.rs` | Android browser |
 | `src/omnibox.rs` | Address bar: URL vs search, suggestion ranking |
 | `src/pages.rs` | Built-in `rushrome://` pages |
 | `src/store.rs` | History, bookmarks, downloads and settings |
 | `ui/chrome.html` | Desktop tab strip, toolbar and bookmarks bar |
-| `ui/popup.html` | Address bar suggestions |
+| `ui/popup.html` | Address bar suggestions and the ⋮ menu |
+| `ui/find.js` | Find in page (desktop and Android) |
+| `assets/adblock/blocklist.txt` | Ad and tracker domains |
 | `ui/mobile_toolbar.js` | Android toolbar |
 | `assets/logo.svg` | The logo; `scripts/make-icons.py` renders every icon from it |
 | `android/` | Android Gradle project |
-| `.github/workflows/build.yml` | Builds macOS, Windows, Linux and Android on every push |
+| `android/.../AdBlockClient.kt` | Android ad blocking |
+| `.github/workflows/build.yml` | Builds and tests macOS, Windows, Linux and Android on every push; publishes the release for the `Cargo.toml` version on pushes to `main` |

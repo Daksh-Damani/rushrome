@@ -1,8 +1,13 @@
 name: Build
 
+# Every push builds all platforms. A push to main (or a v* tag) also publishes
+# the GitHub Release for the version in Cargo.toml (v0.3.0 -> tag v0.3.0) with
+# the macOS DMG and zipped .app, the Windows .exe and the Android APKs. Pushing
+# again with the same version replaces that release's files.
 on:
   push:
     branches: [main]
+    tags: ['v*']
   pull_request:
   workflow_dispatch:
 
@@ -20,34 +25,22 @@ jobs:
             os: macos-latest
           - name: Windows x64
             os: windows-latest
-          - name: Linux x64
-            os: ubuntu-22.04
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - name: Install WebKitGTK
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev
+      - name: Test
+        run: cargo test
       - name: Build (macOS app bundle)
         if: runner.os == 'macOS'
         run: |
-          scripts/bundle-macos.sh
-          cd dist && zip -qry Rushrome-macos.zip Rushrome.app
+          scripts/bundle-macos.sh --dmg
+          mv dist/Rushrome.dmg dist/Rushrome-macos-arm64.dmg
+          cd dist && zip -qry Rushrome-macos-arm64.zip Rushrome.app
       - name: Build
         if: runner.os != 'macOS'
         run: cargo build --release
-      - name: Package (Linux)
-        if: runner.os == 'Linux'
-        run: |
-          mkdir -p dist/rushrome
-          cp target/release/rushrome dist/rushrome/
-          cp assets/icons/icon-256.png dist/rushrome/rushrome.png
-          cp packaging/rushrome.desktop dist/rushrome/
-          tar -C dist -czf dist/rushrome-linux-x64.tar.gz rushrome
       - name: Package (Windows)
         if: runner.os == 'Windows'
         shell: bash
@@ -57,8 +50,36 @@ jobs:
           name: rushrome-${{ runner.os }}
           path: |
             dist/*.zip
-            dist/*.tar.gz
+            dist/*.dmg
             dist/*.exe
+
+  # Built and uploaded as a CI artifact, but not part of the release for now.
+  linux:
+    name: Linux x64
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Install WebKitGTK
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev
+      - name: Test
+        run: cargo test
+      - name: Build
+        run: cargo build --release
+      - name: Package
+        run: |
+          mkdir -p dist/rushrome
+          cp target/release/rushrome dist/rushrome/
+          cp assets/icons/icon-256.png dist/rushrome/rushrome.png
+          cp packaging/rushrome.desktop dist/rushrome/
+          tar -C dist -czf dist/rushrome-linux-x64.tar.gz rushrome
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rushrome-Linux
+          path: dist/*.tar.gz
 
   android:
     name: Android
@@ -74,8 +95,42 @@ jobs:
           distribution: temurin
           java-version: 17
       - name: Build APKs
-        run: NDK_HOME="$ANDROID_NDK_LATEST_HOME" scripts/build-android.sh release
+        run: |
+          NDK_HOME="$ANDROID_NDK_LATEST_HOME" scripts/build-android.sh release
+          cd android/app/build/outputs/apk/release
+          for f in *.apk; do abi=$(echo "$f" | grep -oE 'arm64-v8a|x86_64' || echo universal); mv "$f" "rushrome-android-$abi.apk"; done
       - uses: actions/upload-artifact@v4
         with:
           name: rushrome-android
           path: android/app/build/outputs/apk/release/*.apk
+
+  release:
+    name: Publish release
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+    needs: [desktop, android]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Read version
+        id: version
+        run: echo "tag=v$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: rushrome-{macOS,Windows,android}
+          path: artifacts
+          merge-multiple: true
+      - run: ls -la artifacts
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.version.outputs.tag }}
+          target_commitish: ${{ github.sha }}
+          name: Rushrome ${{ steps.version.outputs.tag }}
+          generate_release_notes: true
+          overwrite_files: true
+          files: |
+            artifacts/*.dmg
+            artifacts/*.zip
+            artifacts/*.exe
+            artifacts/*.apk

@@ -11,8 +11,8 @@ android {
         applicationId = "com.rushrome.browser"
         minSdk = 24
         targetSdk = 35
-        versionCode = 2
-        versionName = "0.2.0"
+        versionCode = 3
+        versionName = "0.3.0"
     }
 
     // One small APK per CPU type instead of a fat universal one.
@@ -41,6 +41,8 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     kotlinOptions { jvmTarget = "17" }
+    // The ad blocker's domain list is shared with the desktop builds.
+    sourceSets["main"].assets.srcDirs("../../assets/adblock")
     buildFeatures { buildConfig = true } // used by wry's generated Logger.kt
     packaging { jniLibs { useLegacyPackaging = false } }
 }

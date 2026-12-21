@@ -4,12 +4,15 @@
 //! WKWebView on macOS, WebView2 on Windows, WebKitGTK on Linux and the system
 //! WebView on Android. That keeps the app a few megabytes in size.
 
+mod adblock;
 mod omnibox;
 mod pages;
 mod store;
 
 #[cfg(not(target_os = "android"))]
 mod desktop;
+#[cfg(not(target_os = "android"))]
+mod native;
 #[cfg(target_os = "android")]
 mod mobile;
 

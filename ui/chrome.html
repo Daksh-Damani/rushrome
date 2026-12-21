@@ -11,6 +11,10 @@
     --strip: #202124; --tab-active: #35363a; --tab-hover: #2a2b2e; --fg: #e8eaed; --muted: #9aa0a6;
     --omni: #202124; --omni-focus: #202124; --accent: #8ab4f8; --btn-hover: rgba(232,234,237,.1); --line: #3c4043;
   }
+  html.private {
+    --strip: #17122a; --tab-active: #2b2442; --tab-hover: #221b38; --fg: #ece8f7; --muted: #a59fbd;
+    --omni: #1d1733; --omni-focus: #1d1733; --accent: #b69cff; --btn-hover: rgba(236,232,247,.1); --line: #3d3557;
+  }
   * { box-sizing: border-box; }
   html, body { margin: 0; height: 100%; overflow: hidden; user-select: none; -webkit-user-select: none; cursor: default; }
   body { font: 12px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color: var(--fg); background: var(--tab-active); }
@@ -38,6 +42,11 @@
   #newtab { width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; margin: 0 0 2px 6px; flex: none; color: var(--fg); }
   #newtab:hover { background: var(--btn-hover); }
   #drag { flex: 1; align-self: stretch; }
+  .tab.dragging { z-index: 3; transition: none !important; box-shadow: 0 2px 10px rgba(0,0,0,.18); background: var(--tab-active); }
+  #tabs.sorting .tab:not(.dragging) { transition: transform .15s; }
+  #private { display: none; align-items: center; gap: 6px; align-self: center; padding: 3px 10px; border-radius: 12px;
+             background: rgba(182,156,255,.16); color: var(--accent); font-weight: 600; margin-left: 6px; }
+  html.private #private { display: flex; }
 
   /* --- toolbar --- */
   #toolbar { height: 42px; display: flex; align-items: center; gap: 2px; padding: 0 8px; background: var(--tab-active); }
@@ -52,8 +61,16 @@
   #omni .lead svg { width: 14px; height: 14px; }
   #url { flex: 1; min-width: 0; height: 100%; border: 0; outline: 0; background: transparent; color: var(--fg); font: 14px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; user-select: text; -webkit-user-select: text; }
   #url::placeholder { color: var(--muted); }
-  #star { width: 28px; height: 28px; }
+  #star, #shield { width: 28px; height: 28px; }
   #star.on svg { fill: var(--accent); stroke: var(--accent); }
+  #shield svg { width: 15px; height: 15px; }
+  #shield.on { color: var(--accent); }
+  #shield.on svg { fill: color-mix(in srgb, var(--accent) 25%, transparent); }
+  #shield.off { color: var(--muted); }
+  #shield[hidden], #zoomchip[hidden] { display: none; }
+  #zoomchip { height: 22px; padding: 0 8px; border-radius: 11px; border: 1px solid var(--line); color: var(--muted); font-size: 11px; flex: none; }
+  #zoomchip:hover { background: var(--btn-hover); color: var(--fg); }
+  #menu.open { background: var(--btn-hover); }
 
   /* --- bookmarks bar --- */
   #bar { height: 32px; display: flex; align-items: center; gap: 2px; padding: 0 10px 4px; background: var(--tab-active); border-bottom: 1px solid var(--line); overflow: hidden; }
@@ -66,6 +83,23 @@
   #dl[hidden] { display: none; }
   #dl .badge { position: absolute; right: 5px; top: 5px; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); display: none; animation: pulse 1.2s ease-in-out infinite; }
   #dl.busy .badge { display: block; }
+  #dl.prog .badge { display: none; }
+  #dl.prog::after { content: ""; position: absolute; inset: 3px; border-radius: 50%; pointer-events: none;
+    background: conic-gradient(var(--accent) calc(var(--p) * 1%), var(--line) 0);
+    -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 2.5px), #000 calc(100% - 2px));
+            mask: radial-gradient(farthest-side, transparent calc(100% - 2.5px), #000 calc(100% - 2px)); }
+  /* find bar: takes the bookmarks bar's place while open */
+  #find { height: 32px; display: none; align-items: center; justify-content: flex-end; gap: 4px; padding: 0 10px 4px;
+          background: var(--tab-active); border-bottom: 1px solid var(--line); }
+  body.finding #find { display: flex; }
+  body.finding #bar { display: none; }
+  #find .box { display: flex; align-items: center; gap: 4px; height: 28px; padding: 0 4px 0 12px; border-radius: 14px; background: var(--omni);
+               border: 2px solid var(--accent); width: 380px; max-width: 100%; }
+  #fq { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; color: var(--fg); font: 13px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; user-select: text; -webkit-user-select: text; }
+  #fcount { color: var(--muted); font-size: 12px; white-space: nowrap; padding: 0 4px; }
+  #fcount.none { color: #d93025; }
+  #find .ib { width: 24px; height: 24px; }
+  #find .ib svg { width: 14px; height: 14px; }
   @keyframes pulse { 50% { opacity: .3; } }
   #toast { position: fixed; right: 12px; top: 83px; height: 26px; line-height: 26px; padding: 0 14px; border-radius: 13px; max-width: 50%;
            background: var(--fg); color: var(--tab-active); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
@@ -79,6 +113,8 @@
     <div id="tabs"></div>
     <button id="newtab" title="New tab (⌘T)"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
     <div id="drag"></div>
+    <span id="private" title="Private window: pages you visit here are not saved to history, and cookies are deleted when the window closes">
+      <svg viewBox="0 0 24 24"><path d="M3 11h18M5 11l2-6h10l2 6"/><circle cx="7.5" cy="16" r="3"/><circle cx="16.5" cy="16" r="3"/><path d="M10.5 16h3"/></svg>Private</span>
   </div>
 
   <div id="toolbar">
@@ -89,6 +125,8 @@
     <div id="omni">
       <span class="lead" id="lead"></span>
       <input id="url" spellcheck="false" autocomplete="off" placeholder="Search or type a URL">
+      <button id="zoomchip" title="Reset zoom" hidden>100%</button>
+      <button class="ib" id="shield" hidden><svg viewBox="0 0 24 24"><path d="M12 3 4 6v6c0 5 3.4 8.3 8 9 4.6-.7 8-4 8-9V6z"/></svg></button>
       <button class="ib" id="star" title="Bookmark this page (⌘D)"><svg viewBox="0 0 24 24"><path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1 6.2L12 17.3 6.5 20.2l1-6.2L3 9.6l6.2-.9z"/></svg></button>
     </div>
     <button class="ib" id="theme" title="Toggle dark / light mode"></button>
@@ -97,10 +135,18 @@
     <button class="ib" id="dl" title="Downloads" hidden><svg viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg><span class="badge"></span></button>
     <button class="ib" id="devtools" title="Developer tools (⌥⌘I)"><svg viewBox="0 0 24 24"><path d="m8 7-5 5 5 5M16 7l5 5-5 5M14 4l-4 16"/></svg></button>
     <button class="ib" id="settings" title="Settings (⌘,)"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
+    <button class="ib" id="menu" title="Menu"><svg viewBox="0 0 24 24"><circle cx="12" cy="5" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="12" cy="19" r="1.2"/></svg></button>
     <button class="ib" id="minimize" title="Minimize (⌘M)"><svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button>
   </div>
 
   <div id="bar"></div>
+  <div id="find"><div class="box">
+    <input id="fq" spellcheck="false" autocomplete="off" placeholder="Find in page">
+    <span id="fcount"></span>
+    <button class="ib" id="fprev" title="Previous (⇧Enter)"><svg viewBox="0 0 24 24"><path d="m18 15-6-6-6 6"/></svg></button>
+    <button class="ib" id="fnext" title="Next (Enter)"><svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></button>
+    <button class="ib" id="fclose" title="Close (Esc)"><svg viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+  </div></div>
   <div id="toast"></div>
 
 <script>
@@ -124,11 +170,15 @@ const ICON = {
 };
 
 if (window.__PLATFORM === 'macos') document.documentElement.classList.add('mac');
+if (window.__PRIVATE) document.documentElement.classList.add('private');
+const MOD = window.__PLATFORM === 'macos' ? '⌘' : 'Ctrl+';
+if (MOD !== '⌘') document.querySelectorAll('[title*="⌘"]').forEach(el => el.title = el.title.replace(/⌥⌘/g, 'Ctrl+Shift+').replace(/⌘/g, 'Ctrl+'));
 
 let state = null, editing = false, lastActive = null;
 
 window.render = s => {
   state = s;
+  if (drag && drag.moved) return; // re-rendered when the drag ends
   document.documentElement.classList.toggle('dark', s.dark);
   $('theme').innerHTML = s.dark ? ICON.sun : ICON.moon;
 
@@ -150,7 +200,16 @@ window.render = s => {
   $('url').placeholder = 'Search ' + s.engine + ' or type a URL';
   $('dl').hidden = !s.hasDownloads;
   $('dl').classList.toggle('busy', s.downloads > 0);
-  $('dl').title = s.downloads ? `Downloads (${s.downloads} in progress)` : 'Downloads';
+  const pct = s.dlProgress == null ? null : Math.floor(s.dlProgress * 100);
+  $('dl').classList.toggle('prog', s.downloads > 0 && pct !== null);
+  $('dl').style.setProperty('--p', pct || 0);
+  $('dl').title = s.downloads ? `Downloads (${s.downloads} in progress${pct !== null ? `, ${pct}%` : ''})` : 'Downloads';
+  $('zoomchip').hidden = s.zoom === 100;
+  $('zoomchip').textContent = s.zoom + '%';
+  $('shield').hidden = !s.shield;
+  $('shield').className = 'ib ' + s.shield;
+  $('shield').title = s.shield === 'on' ? `Ads and trackers are blocked on ${s.site}. Click to allow them on this site.`
+    : `Ads and trackers are allowed on ${s.site}. Click to block them.`;
 
   $('bar').innerHTML = s.bookmarks.length ? s.bookmarks.map((b, i) => `<button class="bm" data-bm="${i}" title="${esc(b.title)}\n${esc(b.url)}">
       ${favicon(b.url) ? `<img src="${esc(favicon(b.url))}" onerror="this.outerHTML=ICON.globe">` : ICON.globe}<span>${esc(b.title)}</span></button>`).join('')
@@ -166,12 +225,45 @@ window.toast = text => {
   clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('on'), 3500);
 };
 
-// Tabs
+// Tabs: click to switch, middle-click to close, drag to reorder.
+let drag = null;
 $('tabs').addEventListener('mousedown', e => {
   if (e.button === 1) { const t = e.target.closest('.tab'); if (t) post('closeTab', { id: +t.dataset.id }); return; }
-  if (e.target.closest('.close')) return;
+  if (e.button !== 0 || e.target.closest('.close')) return;
   const t = e.target.closest('.tab');
-  if (t) post('switchTab', { id: +t.dataset.id });
+  if (!t) return;
+  post('switchTab', { id: +t.dataset.id });
+  drag = { id: +t.dataset.id, x: e.clientX, moved: false, to: -1 };
+});
+const tabEls = () => [...$('tabs').children];
+document.addEventListener('mousemove', e => {
+  if (!drag) return;
+  const dx = e.clientX - drag.x;
+  if (!drag.moved && Math.abs(dx) < 6) return;
+  const els = tabEls(), el = els.find(t => +t.dataset.id === drag.id);
+  if (!el) return;
+  if (!drag.moved) { drag.moved = true; drag.from = els.indexOf(el); drag.w = el.offsetWidth; $('tabs').classList.add('sorting'); el.classList.add('dragging'); }
+  const max = $('tabs').offsetWidth - el.offsetLeft - drag.w, min = -el.offsetLeft;
+  const off = Math.max(min, Math.min(max, dx));
+  el.style.transform = `translateX(${off}px)`;
+  const center = el.offsetLeft + off + drag.w / 2;
+  let to = 0;
+  els.forEach((t, i) => { if (t !== el && center > t.offsetLeft + t.offsetWidth / 2) to++; });
+  drag.to = to;
+  els.forEach((t, i) => {
+    if (t === el) return;
+    const shift = drag.from < to && i > drag.from && i <= to ? -drag.w : drag.from > to && i >= to && i < drag.from ? drag.w : 0;
+    t.style.transform = shift ? `translateX(${shift}px)` : '';
+  });
+});
+document.addEventListener('mouseup', () => {
+  if (!drag) return;
+  const d = drag; drag = null;
+  if (!d.moved) return;
+  $('tabs').classList.remove('sorting');
+  tabEls().forEach(t => { t.style.transform = ''; t.classList.remove('dragging'); });
+  if (d.to >= 0 && d.to !== d.from) post('moveTab', { id: d.id, to: d.to });
+  else if (state) render(state);
 });
 $('tabs').addEventListener('click', e => { const c = e.target.closest('[data-close]'); if (c) post('closeTab', { id: +c.dataset.close }); });
 $('newtab').onclick = () => post('newTab');
@@ -186,7 +278,9 @@ for (const el of [$('drag'), $('strip')]) {
 $('back').onclick = () => post('back');
 $('fwd').onclick = () => post('forward');
 $('reload').onclick = () => post('reload');
-$('home').onclick = () => post('navigate', { input: '' });
+$('home').onclick = () => post('home');
+$('zoomchip').onclick = () => post('zoomReset');
+$('shield').onclick = () => post('shield');
 $('star').onclick = () => post('toggleBookmark');
 $('theme').onclick = () => post('toggleTheme');
 $('history').onclick = () => post('openPage', { page: 'history' });
@@ -195,6 +289,47 @@ $('settings').onclick = () => post('openPage', { page: 'settings' });
 $('devtools').onclick = () => post('devtools');
 $('dl').onclick = () => post('openPage', { page: 'downloads' });
 $('minimize').onclick = () => post('minimize');
+
+// ⋮ menu (drawn by the popup webview, so it can overlap the page)
+let menuShown = false;
+$('menu').addEventListener('mousedown', e => { e.preventDefault(); e.stopPropagation(); post('menu', { right: $('menu').getBoundingClientRect().right }); });
+window.menuOpen = on => { menuShown = on; $('menu').classList.toggle('open', on); };
+document.addEventListener('mousedown', () => { if (menuShown) post('menuHide'); });
+window.addEventListener('blur', () => { if (menuShown) post('menuHide'); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && menuShown) post('menuHide'); });
+
+// Find in page
+const fq = $('fq');
+let findTimer;
+window.openFind = () => {
+  document.body.classList.add('finding');
+  fq.focus(); fq.select();
+  if (fq.value) post('find', { q: fq.value, step: 0 });
+};
+window.closeFind = () => {
+  if (!document.body.classList.contains('finding')) return;
+  document.body.classList.remove('finding');
+  $('fcount').textContent = '';
+};
+window.findStep = step => {
+  if (!document.body.classList.contains('finding')) return openFind();
+  if (fq.value) post('find', { q: fq.value, step });
+};
+window.setFound = (n, i) => {
+  $('fcount').textContent = fq.value ? (n ? `${i} of ${n}` : 'No results') : '';
+  $('fcount').classList.toggle('none', !!fq.value && !n);
+};
+fq.addEventListener('input', () => {
+  clearTimeout(findTimer);
+  findTimer = setTimeout(() => { post('find', { q: fq.value, step: 0 }); if (!fq.value) setFound(0, 0); }, 120);
+});
+fq.addEventListener('keydown', e => {
+  if (e.key === 'Enter') { e.preventDefault(); findStep(e.shiftKey ? -1 : 1); }
+  else if (e.key === 'Escape') { e.preventDefault(); closeFind(); post('findClose'); }
+});
+$('fnext').onclick = () => findStep(1);
+$('fprev').onclick = () => findStep(-1);
+$('fclose').onclick = () => { closeFind(); post('findClose'); };
 $('bar').addEventListener('click', e => {
   const b = e.target.closest('[data-bm]');
   if (b) post('navigate', { input: state.bookmarks[+b.dataset.bm].url, newTab: e.metaKey || e.ctrlKey });
@@ -264,18 +399,6 @@ url.addEventListener('keydown', e => {
     else { editing = false; render(state); url.select(); }
   }
 });
-
-// Ctrl-shortcuts while the browser UI has focus (macOS uses the native menu instead).
-if (window.__PLATFORM !== 'macos') {
-  document.addEventListener('keydown', e => {
-    if (!e.ctrlKey || e.altKey || e.metaKey) return;
-    const k = (e.shiftKey ? 'shift+' : '') + e.key.toLowerCase();
-    if (['t','w','l','r','d','h','j','tab','shift+tab','shift+i','shift+l'].includes(k)) {
-      e.preventDefault();
-      if (k === 'l') focusOmnibox(); else post('__shortcut', { key: k });
-    }
-  });
-}
 
 post('ready');
 </script>
