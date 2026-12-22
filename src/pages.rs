@@ -2,7 +2,7 @@
 //! custom `rushrome://` protocol.
 
 use crate::store::{Store, ENGINES};
-use serde_json::json;
+use serde_json::{json, Value};
 use std::{
     borrow::Cow,
     sync::{Arc, Mutex},
@@ -115,6 +115,7 @@ pub fn serve(store: &Arc<Mutex<Store>>, req: Request<Vec<u8>>) -> Response<Cow<'
                 "allow": store.settings.adblock_allow,
                 "blockDomains": crate::adblock::domains().count(),
                 "sleepTabs": store.settings.sleep_tabs,
+                "importFrom": import_sources(),
                 "android": cfg!(target_os = "android"),
             }),
             SETTINGS,
@@ -298,6 +299,10 @@ const SETTINGS: &str = r#"
      <option value="120">After 2 hours</option><option value="0">Never</option></select></div>
   </div>
  </div>
+ <div id="impsec">
+  <h2>Import bookmarks</h2>
+  <div class="list" id="imp"></div>
+ </div>
  <h2>Ad &amp; tracker blocking</h2>
  <div class="list">
   <label class="opt"><input type="checkbox" id="adblock"><div class="grow"><div>Block ads and trackers</div>
@@ -343,6 +348,15 @@ const SETTINGS: &str = r#"
  if (DATA.android) memsec.remove();
  else { sleep.value = String(DATA.sleepTabs); sleep.onchange = () => post('setSleepTabs', {value: +sleep.value}); }
 
+ if (DATA.android) impsec.remove();
+ else {
+   imp.innerHTML = DATA.importFrom.length
+     ? DATA.importFrom.map(b => `<div class="opt"><span class="grow">${esc(b.name)}</span>
+         <button data-imp="${esc(b.key)}">Import bookmarks</button></div>`).join('')
+     : '<div class="opt"><span class="grow sub">No other browsers found. Rushrome can import from Chrome, Brave, Edge, Arc, Vivaldi and Chromium.</span></div>';
+   imp.onclick = e => { const b = e.target.closest('[data-imp]'); if (b) post('importBookmarks', {from: b.dataset.imp}); };
+ }
+
  adblock.checked = DATA.adblock;
  adsub.textContent = `Blocks ${DATA.blockDomains} known ad and tracking networks when other sites load them.`;
  adblock.onchange = () => post('setAdblock', {value: adblock.checked});
@@ -357,6 +371,14 @@ const SETTINGS: &str = r#"
  };
 </script>
 "#;
+
+/// Browsers whose bookmarks can be imported, for the settings page.
+fn import_sources() -> Value {
+    #[cfg(not(target_os = "android"))]
+    return crate::import::sources().iter().map(|s| json!({ "key": s.key, "name": s.name })).collect();
+    #[cfg(target_os = "android")]
+    return json!([]);
+}
 
 pub const LOGO: &str = include_str!("../assets/logo.svg");
 

@@ -37,6 +37,15 @@
   .tab .close { width: 18px; height: 18px; border-radius: 50%; display: grid; place-items: center; flex: none; }
   .tab .close svg { width: 10px; height: 10px; stroke-width: 2.6; }
   .tab .close:hover { background: var(--btn-hover); }
+  .tab.pinned { width: 40px; min-width: 40px; flex: none; padding: 0; justify-content: center; }
+  .tab.pinned .title, .tab.pinned .close { display: none; }
+  .tab .audio { width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; flex: none; color: var(--muted); }
+  .tab .audio svg { width: 14px; height: 14px; }
+  .tab .audio:hover { background: var(--btn-hover); color: var(--fg); }
+  .tab .audio.muted { color: #d93025; }
+  .tab.pinned .audio { position: absolute; right: -2px; top: 1px; width: 16px; height: 16px; background: var(--strip); }
+  .tab.pinned.active .audio { background: var(--tab-active); }
+  .tab.pinned .audio svg { width: 11px; height: 11px; }
   .spinner { width: 14px; height: 14px; border: 2px solid var(--line); border-top-color: var(--accent); border-radius: 50%; animation: spin .8s linear infinite; }
   @keyframes spin { to { transform: rotate(360deg); } }
   #newtab { width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; margin: 0 0 2px 6px; flex: none; color: var(--fg); }
@@ -59,6 +68,9 @@
   #omni:focus-within { background: var(--omni-focus); border-color: var(--accent); }
   #omni .lead { color: var(--muted); display: grid; place-items: center; }
   #omni .lead svg { width: 14px; height: 14px; }
+  #omni .lead { gap: 5px; display: flex; align-items: center; white-space: nowrap; }
+  #omni .lead .ns { font-size: 12px; padding-right: 8px; border-right: 1px solid var(--line); }
+  #omni .lead.warn { color: #d93025; }
   #url { flex: 1; min-width: 0; height: 100%; border: 0; outline: 0; background: transparent; color: var(--fg); font: 14px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; user-select: text; -webkit-user-select: text; }
   #url::placeholder { color: var(--muted); }
   #star, #shield { width: 28px; height: 28px; }
@@ -177,6 +189,8 @@ const ICON = {
   sun: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>',
   moon: '<svg viewBox="0 0 24 24"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>',
   x: '<svg viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg>',
+  sound: '<svg viewBox="0 0 24 24"><path d="M11 5 6 9H3v6h3l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/></svg>',
+  mutedIcon: '<svg viewBox="0 0 24 24"><path d="M11 5 6 9H3v6h3l5 4z"/><path d="m16 9 6 6M22 9l-6 6"/></svg>',
 };
 
 if (window.__PLATFORM === 'macos') document.documentElement.classList.add('mac');
@@ -195,8 +209,10 @@ window.render = s => {
   $('tabs').innerHTML = s.tabs.map(t => {
     const fav = t.loading ? '<div class="spinner"></div>'
       : favicon(t.url) ? `<img src="${esc(favicon(t.url))}" onerror="this.outerHTML=ICON.globe">` : ICON.globe;
-    return `<div class="tab ${t.id === s.active ? 'active' : ''}" data-id="${t.id}">
-      <span class="fav">${fav}</span><span class="title">${esc(t.title || 'New Tab')}</span>
+    const audio = t.muted ? `<button class="audio muted" data-mute="${t.id}" title="Unmute site">${ICON.mutedIcon}</button>`
+      : t.audible ? `<button class="audio" data-mute="${t.id}" title="Mute site">${ICON.sound}</button>` : '';
+    return `<div class="tab ${t.id === s.active ? 'active' : ''} ${t.pinned ? 'pinned' : ''}" data-id="${t.id}">
+      <span class="fav">${fav}</span><span class="title">${esc(t.title || 'New Tab')}</span>${audio}
       <button class="close" data-close="${t.id}" title="Close tab">${ICON.x}</button></div>`;
   }).join('');
 
@@ -206,7 +222,12 @@ window.render = s => {
   if (s.active !== lastActive) { editing = false; lastActive = s.active; }
   if (!editing && document.activeElement !== $('url')) $('url').value = tab ? tab.display : '';
   const u = tab ? tab.url : '';
-  $('lead').innerHTML = u.startsWith('https:') ? ICON.lock : (!tab || !tab.display) ? ICON.search : ICON.info;
+  // http pages (other than this computer's own) are marked "Not secure", like Chrome.
+  const insecure = /^http:/.test(u) && !/^http:\/\/(localhost|127\.0\.0\.1|\[::1\])(:|\/|$)/.test(u);
+  $('lead').innerHTML = u.startsWith('https:') ? ICON.lock : (!tab || !tab.display) ? ICON.search
+    : insecure ? ICON.info + '<span class="ns">Not secure</span>' : ICON.info;
+  $('lead').classList.toggle('warn', insecure);
+  $('lead').title = u.startsWith('https:') ? 'Connection is secure' : insecure ? 'Your connection to this site is not private: what you send could be read by others' : '';
   $('star').classList.toggle('on', s.bookmarked);
   $('star').style.visibility = tab && /^https?:/.test(u) ? 'visible' : 'hidden';
   $('url').placeholder = 'Search ' + s.engine + ' or type a URL';
@@ -281,7 +302,7 @@ window.toast = text => {
 let drag = null;
 $('tabs').addEventListener('mousedown', e => {
   if (e.button === 1) { const t = e.target.closest('.tab'); if (t) post('closeTab', { id: +t.dataset.id }); return; }
-  if (e.button !== 0 || e.target.closest('.close')) return;
+  if (e.button !== 0 || e.target.closest('.close') || e.target.closest('.audio')) return;
   const t = e.target.closest('.tab');
   if (!t) return;
   post('switchTab', { id: +t.dataset.id });
@@ -317,7 +338,16 @@ document.addEventListener('mouseup', () => {
   if (d.to >= 0 && d.to !== d.from) post('moveTab', { id: d.id, to: d.to });
   else if (state) render(state);
 });
-$('tabs').addEventListener('click', e => { const c = e.target.closest('[data-close]'); if (c) post('closeTab', { id: +c.dataset.close }); });
+$('tabs').addEventListener('click', e => {
+  const c = e.target.closest('[data-close]'); if (c) post('closeTab', { id: +c.dataset.close });
+  const m = e.target.closest('[data-mute]'); if (m) post('toggleMute', { id: +m.dataset.mute });
+});
+// Right-click a tab: its menu (reload, duplicate, pin, mute, close others…).
+$('tabs').addEventListener('contextmenu', e => {
+  e.preventDefault();
+  const t = e.target.closest('.tab');
+  if (t) { hideCard(); post('tabMenu', { id: +t.dataset.id, x: e.clientX }); }
+});
 $('newtab').onclick = () => post('newTab');
 
 // Window dragging / zoom on the empty strip area
@@ -345,7 +375,7 @@ $('minimize').onclick = () => post('minimize');
 // ⋮ menu (drawn by the popup webview, so it can overlap the page)
 let menuShown = false;
 $('menu').addEventListener('mousedown', e => { e.preventDefault(); e.stopPropagation(); post('menu', { right: $('menu').getBoundingClientRect().right }); });
-window.menuOpen = on => { menuShown = on; $('menu').classList.toggle('open', on); };
+window.menuOpen = (on, button = on) => { menuShown = on; $('menu').classList.toggle('open', button); };
 document.addEventListener('mousedown', () => { if (menuShown) post('menuHide'); });
 window.addEventListener('blur', () => { if (menuShown) post('menuHide'); });
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && menuShown) post('menuHide'); });

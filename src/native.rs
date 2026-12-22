@@ -22,10 +22,52 @@ pub fn unique_path(dir: &Path, name: &str) -> PathBuf {
 
 pub use imp::{forget_download, progress, save_file, pick_folder, track_downloads};
 
+/// Prints the page with the system print dialog.
+pub fn print(view: &wry::WebView) {
+    #[cfg(target_os = "macos")]
+    imp::print(view);
+    #[cfg(not(target_os = "macos"))]
+    let _ = view.print();
+}
+
 // ---- macOS ---------------------------------------------------------------------
 
 #[cfg(target_os = "macos")]
 mod imp {
+    /// WKWebView's print operation gets a view with no size, which prints
+    /// blank pages (wry's `print` has this problem): give it the page's size.
+    pub fn print(view: &WebView) {
+        use objc2::{class, msg_send, runtime::{AnyObject, Sel}, sel};
+        use objc2_foundation::NSRect;
+        use wry::WebViewExtMacOS;
+        let wk = view.webview();
+        unsafe {
+            let ok: bool = msg_send![&*wk, respondsToSelector: sel!(printOperationWithPrintInfo:)];
+            if !ok {
+                return;
+            }
+            let info: *mut AnyObject = msg_send![class!(NSPrintInfo), sharedPrintInfo];
+            // Fit the page's width on the paper, like other browsers.
+            let _: () = msg_send![info, setHorizontalPagination: 1isize];
+            let _: () = msg_send![info, setVerticallyCentered: false];
+            let op: *mut AnyObject = msg_send![&*wk, printOperationWithPrintInfo: info];
+            if op.is_null() {
+                return;
+            }
+            let print_view: *mut AnyObject = msg_send![op, view];
+            let bounds: NSRect = msg_send![&*wk, bounds];
+            let _: () = msg_send![print_view, setFrame: bounds];
+            let window: *mut AnyObject = msg_send![&*wk, window];
+            let _: () = msg_send![
+                op,
+                runOperationModalForWindow: window,
+                delegate: std::ptr::null_mut::<AnyObject>(),
+                didRunSelector: Option::<Sel>::None,
+                contextInfo: std::ptr::null_mut::<std::ffi::c_void>()
+            ];
+        }
+    }
+
     use objc2::{
         rc::Retained,
         runtime::{AnyClass, AnyObject, Imp, Sel},

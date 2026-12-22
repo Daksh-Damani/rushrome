@@ -64,7 +64,10 @@ this site, developer tools and settings.
 - **Close a tab**: its **✕**, a middle-click on it, or ⌘W / Ctrl+W. Closing the last tab of a window closes the window, and closing the last tab of the last window quits Rushrome.
 - **Reopen a closed tab**: ⇧⌘T / Ctrl+Shift+T, or **⋮ › Reopen closed tab**. Press it again to go further back (up to 25 tabs). Tabs from a window you closed come back too.
 - **Reorder**: drag a tab left or right along the tab strip.
-- **Switch**: click a tab, or Ctrl+Tab / Ctrl+Shift+Tab.
+- **Switch**: click a tab, Ctrl+Tab / Ctrl+Shift+Tab, or ⌘1–⌘8 / Ctrl+1–Ctrl+8 for the first eight tabs and ⌘9 / Ctrl+9 for the last one.
+- **Tab menu**: right-click a tab for New tab to the right, Reload, Duplicate, Pin, Mute site, Close, Close other tabs, Close tabs to the right and Reopen closed tab.
+- **Pin a tab** (tab menu › Pin): it shrinks to its icon, moves to the left and stays there after a restart. Close other tabs leaves pinned tabs open.
+- **Sound**: a speaker shows on tabs playing sound. Click it to mute that tab (it turns red); click again to unmute. Muting lasts while you browse in that tab.
 - **Restore after restart**: by default Rushrome reopens the windows and tabs you had open when you quit. Only the tab you were on loads straight away; the others load when you click them, so start-up stays fast. Change this in **Settings › On start-up**.
 - Links that try to open a new window open in a new tab instead.
 - **See a tab's memory**: rest the pointer on a tab. A card shows its title, address and how much memory it uses right now (updated every second). Tabs of the same site can share one process; the card says so. (macOS and Windows; Linux's engine doesn't report it.)
@@ -82,6 +85,7 @@ this site, developer tools and settings.
 - As you type, a list shows matching pages from your history and bookmarks. Use ↑/↓ to choose one and Enter to open it, or click it.
 - If you have been to a site before, it completes inline: type `git` and it fills in `github.com`. Keep typing to ignore it, or press Enter to go there.
 - ⌘+Enter / Ctrl+Enter opens the result in a new tab. Esc closes the list.
+- The icon at the left shows the connection: a lock for secure (`https`) pages, and a red **Not secure** for plain `http` pages, where what you send could be read by others.
 - Suggestions come only from your own history and bookmarks on your device. Nothing you type is sent anywhere until you press Enter.
 
 ### Windows and private windows
@@ -128,6 +132,7 @@ or Ecosia. The address bar and the new tab page use your choice right away.
 - **Add or remove**: the ☆ in the address bar, or ⌘D / Ctrl+D. It turns blue when the page is bookmarked.
 - **Open**: the bookmarks bar under the toolbar, or the tiles on the new tab page. ⌘/Ctrl-click or middle-click opens in a new tab.
 - **Manage**: the bookmarks button or ⌥⌘B opens `rushrome://bookmarks`, where you can search and delete bookmarks.
+- **Import from another browser**: **Settings › Import bookmarks** lists the browsers found on this computer (Chrome, Brave, Edge, Arc, Vivaldi, Chromium). Folders are flattened and bookmarks you already have are skipped. Firefox and Safari aren't supported yet.
 
 ### History
 
@@ -192,6 +197,7 @@ tabs zooms the window.
 | Zoom in / out / reset | ⌘+ / ⌘− / ⌘0 | Ctrl++ / Ctrl+− / Ctrl+0 |
 | Go to address bar | ⌘L | Ctrl+L |
 | Reload | ⌘R | Ctrl+R |
+| Print | ⌘P | Ctrl+P |
 | Back / forward | ⌘[ / ⌘] | toolbar buttons |
 | Bookmark page | ⌘D | Ctrl+D |
 | Bookmark manager | ⌥⌘B | toolbar button |
@@ -200,6 +206,7 @@ tabs zooms the window.
 | Dark / light mode | ⇧⌘L | Ctrl+Shift+L |
 | Developer tools | ⌥⌘I | Ctrl+Shift+I |
 | Next / previous tab | ⌃Tab / ⌃⇧Tab | Ctrl+Tab / Ctrl+Shift+Tab |
+| Tab 1–8 / last tab | ⌘1–⌘8 / ⌘9 | Ctrl+1–Ctrl+8 / Ctrl+9 |
 | Settings | ⌘, | toolbar button |
 | Minimize | ⌘M | window controls |
 
@@ -211,7 +218,7 @@ tabs zooms the window.
 | `rushrome://history` | Browsing history |
 | `rushrome://bookmarks` | Bookmark manager |
 | `rushrome://downloads` | Downloaded files |
-| `rushrome://settings` | Start-up, home page, search engine, appearance, downloads, memory saver, ad blocking, clear browsing data |
+| `rushrome://settings` | Start-up, home page, search engine, appearance, downloads, memory saver, bookmark import, ad blocking, clear browsing data |
 | `rushrome://tasks` | Task manager: memory of each tab and of the browser |
 
 ## Android guide
@@ -471,6 +478,7 @@ chose, and the sites' own icons for tabs and bookmarks.
 | `src/desktop.rs` | Desktop browser: windows, tabs, private windows, suggestions and ⋮ menu popup, find, zoom, downloads, menus |
 | `src/adblock.rs` | Ad and tracker blocker, using each engine's own content blocker |
 | `src/native.rs` | Native save/folder dialogs and download progress, per platform |
+| `src/import.rs` | Bookmark import from Chrome-family browsers |
 | `src/procmem.rs` | Memory used by each tab's process (hover card, task manager) |
 | `src/mobile.rs` | Android browser |
 | `src/omnibox.rs` | Address bar: URL vs search, suggestion ranking |

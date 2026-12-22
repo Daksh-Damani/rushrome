@@ -83,7 +83,7 @@ impl Mobile {
     /// Saves the open tabs so they can be restored at the next start.
     fn save_session(&self) {
         let mut st = self.store.lock().unwrap();
-        let w = SessionWindow { tabs: st.session_tabs.clone(), active: st.session_active };
+        let w = SessionWindow { tabs: st.session_tabs.clone(), active: st.session_active, pinned: Vec::new() };
         st.save_session(vec![w]);
     }
 

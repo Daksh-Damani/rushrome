@@ -92,6 +92,9 @@ pub struct SessionWindow {
     /// (title, url) per tab.
     pub tabs: Vec<(String, String)>,
     pub active: usize,
+    /// Indices of pinned tabs (always the first ones).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pinned: Vec<usize>,
 }
 
 pub struct Engine {
@@ -335,6 +338,27 @@ impl Store {
             true
         };
         self.save_bookmarks();
+        added
+    }
+
+    /// Adds bookmarks that aren't there yet; returns how many were added.
+    #[cfg_attr(target_os = "android", allow(dead_code))] // desktop only
+    pub fn import_bookmarks(&mut self, items: Vec<(String, String)>) -> usize {
+        let mut added = 0;
+        for (title, url) in items {
+            if url.is_empty() || self.is_bookmarked(&url) {
+                continue;
+            }
+            self.bookmarks.push(Bookmark {
+                title: if title.is_empty() { url.clone() } else { title },
+                url,
+                added_at: now(),
+            });
+            added += 1;
+        }
+        if added > 0 {
+            self.save_bookmarks();
+        }
         added
     }
 

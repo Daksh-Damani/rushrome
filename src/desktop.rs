@@ -50,10 +50,29 @@ const MAX_CLOSED: usize = 25;
 const ZOOM_LEVELS: &[f64] = &[0.25, 0.33, 0.5, 0.67, 0.75, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0, 4.0, 5.0];
 /// How often memory saver looks for tabs to put to sleep.
 const SLEEP_CHECK: Duration = Duration::from_secs(60);
-/// `true` while the page plays audible sound or video (memory saver leaves
-/// such tabs awake).
+/// `true` while the page plays sound or video, also when the tab is muted
+/// (memory saver leaves such tabs awake).
 const MEDIA_PLAYING_JS: &str =
-    "[...document.querySelectorAll('video,audio')].some(m => !m.paused && !m.muted && m.volume > 0)";
+    "[...document.querySelectorAll('video,audio')].some(m => !m.paused && m.volume > 0 && (!m.muted || m.__rm))";
+/// Runs in every page: tells the browser when the page starts or stops
+/// playing sound (the tab's speaker icon), and mutes media while the tab is
+/// muted. Elements muted by the browser are marked `__rm`.
+const MEDIA_JS: &str = r#"(() => { if (window.top !== window || window.__rushMute) return;
+let muted = false, last = false, timer = 0;
+const all = () => [...document.querySelectorAll('video,audio')];
+const audible = () => all().some(m => !m.paused && !m.ended && m.volume > 0 && (!m.muted || m.__rm));
+const report = () => { clearTimeout(timer); timer = setTimeout(() => {
+  const now = audible();
+  if (now !== last) { last = now; window.ipc.postMessage(JSON.stringify({ type: '__audio', on: now })); }
+}, 150); };
+const apply = m => {
+  if (muted && !m.muted) { m.muted = true; m.__rm = true; }
+  else if (!muted && m.__rm) { m.muted = false; delete m.__rm; }
+};
+for (const ev of ['play', 'playing', 'pause', 'ended', 'volumechange', 'emptied'])
+  addEventListener(ev, e => { if (ev === 'play' && e.target instanceof HTMLMediaElement) apply(e.target); report(); }, true);
+window.__rushMute = on => { muted = on; all().forEach(apply); report(); };
+})();"#;
 const FIND_JS: &str = include_str!("../ui/find.js");
 
 #[cfg(target_os = "macos")]
@@ -67,7 +86,8 @@ const USER_AGENT: Option<&str> = None;
 /// page and in the browser UI; the actions it can trigger are harmless.
 #[cfg(not(target_os = "macos"))]
 const SHORTCUTS_JS: &str = r#"(() => { if (window.top !== window) return;
-const KEYS = { t:'t', w:'w', l:'l', r:'r', d:'d', h:'h', j:'j', f:'f', g:'g', n:'n', 'shift+g':'shift+g',
+const KEYS = { t:'t', w:'w', l:'l', r:'r', d:'d', h:'h', j:'j', f:'f', g:'g', n:'n', p:'p', 'shift+g':'shift+g',
+  1:'1', 2:'2', 3:'3', 4:'4', 5:'5', 6:'6', 7:'7', 8:'8', 9:'9',
   tab:'tab', 'shift+tab':'shift+tab', 'shift+i':'shift+i', 'shift+l':'shift+l', 'shift+t':'shift+t', 'shift+n':'shift+n',
   '=':'zoomin', '+':'zoomin', 'shift++':'zoomin', 'shift+=':'zoomin', '-':'zoomout', 'shift+_':'zoomout', '0':'zoomreset' };
 addEventListener('keydown', e => {
@@ -117,6 +137,12 @@ struct Tab {
     /// When the tab was last in front (for memory saver).
     used_at: Instant,
     zoom: f64,
+    /// Pinned tabs are small, come first and have no close button.
+    pinned: bool,
+    /// The page's sound is turned off by the user.
+    muted: bool,
+    /// The page is playing sound right now (speaker icon).
+    audible: bool,
 }
 
 #[derive(PartialEq)]
@@ -342,6 +368,7 @@ impl Browser {
             .with_incognito(private)
             .with_back_forward_navigation_gestures(true)
             .with_initialization_script(SHORTCUTS_JS)
+            .with_initialization_script(MEDIA_JS)
             .with_custom_protocol(pages::SCHEME.into(), {
                 let store = store.clone();
                 move |_id, req| pages::serve(&store, req)
@@ -436,6 +463,9 @@ impl Browser {
             last_used: 0,
             used_at: Instant::now(),
             zoom: 1.0,
+            pinned: false,
+            muted: false,
+            audible: false,
         });
         Some(id)
     }
@@ -526,7 +556,7 @@ impl Browser {
         let limit = Duration::from_secs(mins as u64 * 60);
         for t in &self.tabs {
             let Some(view) = &t.view else { continue };
-            if t.id == self.active || t.loading || t.used_at.elapsed() < limit {
+            if t.id == self.active || t.loading || t.audible || t.used_at.elapsed() < limit {
                 continue;
             }
             let (p, tab) = (self.proxy.clone(), t.id);
@@ -609,12 +639,139 @@ impl Browser {
         }
     }
 
+    /// Number of pinned tabs (they are always the first ones).
+    fn pinned_count(&self) -> usize {
+        self.tabs.iter().take_while(|t| t.pinned).count()
+    }
+
     fn move_tab(&mut self, id: u64, to: usize) {
         let Some(from) = self.tabs.iter().position(|t| t.id == id) else { return };
         let tab = self.tabs.remove(from);
-        let to = to.min(self.tabs.len());
+        // Pinned tabs stay among the pinned ones, others after them.
+        let pinned = self.pinned_count();
+        let to = if tab.pinned { to.min(pinned) } else { to.clamp(pinned, self.tabs.len()) };
         self.tabs.insert(to, tab);
         self.render();
+    }
+
+    /// Opens `url` in a new tab right after tab `after` and switches to it.
+    fn new_tab_after(&mut self, after: u64, url: &str) {
+        let Some(id) = self.add_tab(url, "", true) else { return };
+        let pos = self.tabs.iter().position(|t| t.id == after).map(|i| i + 1).unwrap_or(self.tabs.len() - 1);
+        let pos = pos.max(self.pinned_count());
+        let tab = self.tabs.pop().unwrap();
+        self.tabs.insert(pos.min(self.tabs.len()), tab);
+        self.activate(id);
+    }
+
+    fn set_pinned(&mut self, id: u64, pinned: bool) {
+        let Some(from) = self.tabs.iter().position(|t| t.id == id) else { return };
+        let mut tab = self.tabs.remove(from);
+        tab.pinned = pinned;
+        // A newly pinned tab goes after the other pinned tabs; an unpinned one
+        // right after them.
+        let to = self.pinned_count();
+        self.tabs.insert(to, tab);
+        self.render();
+    }
+
+    fn set_muted(&mut self, id: u64, muted: bool) {
+        let Some(t) = self.tab_mut(id) else { return };
+        t.muted = muted;
+        if let Some(v) = &t.view {
+            let _ = v.evaluate_script(&format!("window.__rushMute && __rushMute({muted})"));
+        }
+        self.render();
+    }
+
+    /// Closes every tab of the window except `keep` and the pinned tabs
+    /// (`right_only`: only the tabs to the right of `keep`).
+    fn close_others(&mut self, keep: u64, right_only: bool) {
+        let Some(idx) = self.tabs.iter().position(|t| t.id == keep) else { return };
+        let victims: Vec<u64> = self
+            .tabs
+            .iter()
+            .enumerate()
+            .filter(|(i, t)| t.id != keep && !t.pinned && (!right_only || *i > idx))
+            .map(|(_, t)| t.id)
+            .collect();
+        if victims.contains(&self.active) {
+            self.activate(keep);
+        }
+        for id in victims {
+            self.close_tab(id);
+        }
+    }
+
+    /// Right-click menu of a tab.
+    fn show_tab_menu(&mut self, id: u64, x: f64) {
+        let Some(t) = self.tab(id) else { return };
+        let item = |title: &str, action: &str| Suggestion {
+            kind: "menu".into(),
+            title: title.into(),
+            detail: String::new(),
+            url: format!("tab:{action}:{id}"),
+        };
+        let sep = || Suggestion { kind: "sep".into(), title: String::new(), detail: String::new(), url: String::new() };
+        let idx = self.tabs.iter().position(|x| x.id == id).unwrap_or(0);
+        let others = self.tabs.iter().any(|x| x.id != id && !x.pinned);
+        let right = self.tabs.iter().skip(idx + 1).any(|x| !x.pinned);
+        let mut items = vec![
+            item("New tab to the right", "newRight"),
+            sep(),
+            item("Reload", "reload"),
+            item("Duplicate", "duplicate"),
+            item(if t.pinned { "Unpin" } else { "Pin" }, "pin"),
+            item(if t.muted { "Unmute site" } else { "Mute site" }, "mute"),
+            sep(),
+            item("Close", "close"),
+        ];
+        if others {
+            items.push(item("Close other tabs", "closeOthers"));
+        }
+        if right {
+            items.push(item("Close tabs to the right", "closeRight"));
+        }
+        items.push(sep());
+        items.push(item("Reopen closed tab", "reopen"));
+        self.open_menu(items, x, STRIP_HEIGHT - 2.0);
+        let _ = self.ui.evaluate_script("window.menuOpen && menuOpen(true, false)");
+    }
+
+    fn tab_action(&mut self, action: &str, id: u64) {
+        let Some(t) = self.tab(id) else { return };
+        let (url, pinned, muted) = (t.url.clone(), t.pinned, t.muted);
+        match action {
+            "newRight" => self.new_tab_after(id, &pages::internal_url("newtab")),
+            "reload" => match self.tab(id).and_then(|t| t.view.as_ref()) {
+                Some(v) => {
+                    let _ = v.reload();
+                }
+                None => self.activate(id),
+            },
+            "duplicate" => self.new_tab_after(id, &url),
+            "pin" => self.set_pinned(id, !pinned),
+            "mute" => self.set_muted(id, !muted),
+            "close" => self.close_tab(id),
+            "closeOthers" => self.close_others(id, false),
+            "closeRight" => self.close_others(id, true),
+            "reopen" => self.reopen_closed(),
+            _ => {}
+        }
+    }
+
+    /// Switches to tab number `n` (1-based); 9 is always the last tab.
+    fn select_tab(&mut self, n: usize) {
+        let i = if n >= 9 { self.tabs.len().saturating_sub(1) } else { n - 1 };
+        if let Some(id) = self.tabs.get(i).map(|t| t.id) {
+            self.activate(id);
+        }
+    }
+
+    fn print(&self) {
+        if let Some(v) = self.active_view() {
+            native::print(v);
+        }
     }
 
     fn cycle_tab(&mut self, delta: isize) {
@@ -741,6 +898,7 @@ impl Browser {
             item("Downloads", "j", if cfg!(target_os = "macos") { "" } else { "j" }),
             item("Bookmarks", "bookmarks", ""),
             sep(),
+            item("Print…", "p", "p"),
             item("Find in page…", "f", "f"),
             item("Zoom in", "zoomin", "zoomin"),
             item("Zoom out", "zoomout", "zoomout"),
@@ -766,18 +924,19 @@ impl Browser {
             self.hide_popup();
             return;
         }
-        self.suggestions = self.menu_items();
-        let h: f64 = self
-            .suggestions
-            .iter()
-            .map(|s| if s.kind == "sep" { MENU_SEPARATOR } else { MENU_ROW })
-            .sum::<f64>()
-            + 12.0;
-        let x = (right - MENU_WIDTH).max(4.0);
-        self.popup_mode = PopupMode::Menu;
-        self.popup_rect = rect(x, STRIP_HEIGHT + TOOLBAR_HEIGHT - 4.0, MENU_WIDTH, h);
-        self.show_popup();
+        let items = self.menu_items();
+        self.open_menu(items, (right - MENU_WIDTH).max(4.0), STRIP_HEIGHT + TOOLBAR_HEIGHT - 4.0);
         let _ = self.ui.evaluate_script("window.menuOpen && menuOpen(true)");
+    }
+
+    /// Shows `items` as a menu with its top left corner at (x, y).
+    fn open_menu(&mut self, items: Vec<Suggestion>, x: f64, y: f64) {
+        let h: f64 = items.iter().map(|s| if s.kind == "sep" { MENU_SEPARATOR } else { MENU_ROW }).sum::<f64>() + 12.0;
+        let x = x.min(self.size().width - MENU_WIDTH - 4.0).max(4.0);
+        self.suggestions = items;
+        self.popup_mode = PopupMode::Menu;
+        self.popup_rect = rect(x, y, MENU_WIDTH, h);
+        self.show_popup();
     }
 
     fn ensure_popup(&mut self) {
@@ -848,7 +1007,10 @@ impl Browser {
                 let target = s.url.clone();
                 if self.popup_mode == PopupMode::Menu {
                     self.hide_popup();
-                    self.shortcut(&target);
+                    match target.strip_prefix("tab:").and_then(|r| r.split_once(':')) {
+                        Some((action, id)) => self.tab_action(action, id.parse().unwrap_or(0)),
+                        None => self.shortcut(&target),
+                    }
                 } else {
                     let _ = self.ui.evaluate_script("window.omniboxDone && omniboxDone()");
                     self.navigate(&target, false);
@@ -996,6 +1158,9 @@ impl Browser {
                 "url": t.url,
                 "display": pages::display_url(&t.url),
                 "loading": t.loading,
+                "pinned": t.pinned,
+                "muted": t.muted,
+                "audible": t.audible,
             })).collect::<Vec<_>>(),
             "active": self.active,
             "bookmarked": active.is_some_and(|t| store.is_bookmarked(&t.url)),
@@ -1075,6 +1240,10 @@ impl Browser {
             "adblockSite" => self.toggle_site_adblock(),
             "tab" => self.cycle_tab(1),
             "shift+tab" => self.cycle_tab(-1),
+            "p" => self.print(),
+            k if k.len() == 1 && k.as_bytes()[0].is_ascii_digit() && k != "0" => {
+                self.select_tab(k.parse().unwrap_or(1));
+            }
             _ => {}
         }
     }
@@ -1088,6 +1257,11 @@ impl Browser {
             "newTab" => self.new_tab(&pages::internal_url("newtab")),
             "closeTab" => self.close_tab(id),
             "tabInfo" => self.tab_info(id),
+            "tabMenu" => self.show_tab_menu(id, num("x", 0.0)),
+            "toggleMute" => {
+                let muted = self.tab(id).is_some_and(|t| t.muted);
+                self.set_muted(id, !muted);
+            }
             "switchTab" => self.activate(id),
             "moveTab" => self.move_tab(id, num("to", 0.0) as usize),
             "navigate" => self.navigate(
@@ -1143,6 +1317,16 @@ impl Browser {
     fn handle_page(&mut self, tab: u64, origin: &str, body: &str) {
         let Ok(msg) = serde_json::from_str::<Value>(body) else { return };
         let ty = msg["type"].as_str().unwrap_or("");
+        if ty == "__audio" {
+            let on = msg["on"].as_bool().unwrap_or(false);
+            if let Some(t) = self.tab_mut(tab) {
+                if t.audible != on {
+                    t.audible = on;
+                    self.render();
+                }
+            }
+            return;
+        }
         if ty == "__shortcut" {
             if tab == self.active {
                 let key = msg["key"].as_str().unwrap_or("").to_string();
@@ -1242,6 +1426,19 @@ impl Browser {
                 let _ = self.proxy.send_event(UserEvent::Changed { theme: false });
                 return;
             }
+            "importBookmarks" => {
+                let found = crate::import::read(&s("from"));
+                let added = found.as_ref().map(|b| st.import_bookmarks(b.clone()));
+                drop(st);
+                self.toast(&match (found, added) {
+                    (None, _) => "Couldn't read that browser's bookmarks".to_string(),
+                    (Some(b), Some(0)) if !b.is_empty() => "Those bookmarks are already here".to_string(),
+                    (_, Some(1)) => "Imported 1 bookmark".to_string(),
+                    (_, n) => format!("Imported {} bookmarks", n.unwrap_or(0)),
+                });
+                let _ = self.proxy.send_event(UserEvent::Changed { theme: false });
+                return;
+            }
             "setTheme" => {
                 st.settings.theme = s("value");
                 st.save_settings();
@@ -1270,6 +1467,14 @@ impl Browser {
         let private = self.private;
         let Some(t) = self.tab_mut(tab) else { return };
         t.loading = !finished;
+        if !finished {
+            t.audible = false; // a new page starts silent
+        }
+        if t.muted {
+            if let Some(v) = &t.view {
+                let _ = v.evaluate_script("window.__rushMute && __rushMute(true)");
+            }
+        }
         if !url.is_empty() && url != "about:blank" {
             t.url = url;
         }
@@ -1404,6 +1609,13 @@ impl App {
                 let b = &mut self.windows[i];
                 // Only the active tab loads now; the others load when opened.
                 let ids: Vec<u64> = w.tabs.iter().filter_map(|(title, url)| b.add_tab(url, title, false)).collect();
+                for (i, id) in ids.iter().enumerate() {
+                    if w.pinned.contains(&i) {
+                        if let Some(t) = b.tab_mut(*id) {
+                            t.pinned = true;
+                        }
+                    }
+                }
                 if let Some(id) = ids.get(w.active).or(ids.first()) {
                     b.activate(*id);
                 }
@@ -1568,6 +1780,7 @@ impl App {
             .map(|w| SessionWindow {
                 tabs: w.tabs.iter().map(|t| (t.title.clone(), t.url.clone())).collect(),
                 active: w.tabs.iter().position(|t| t.id == w.active).unwrap_or(0),
+                pinned: (0..w.pinned_count()).collect(),
             })
             .collect();
         // Keep the last session if only private windows are left.
@@ -1752,6 +1965,8 @@ fn build_menu() -> muda::Menu {
             &item("l", "Open Location…", "CmdOrCtrl+L"),
             &P::separator(),
             &item("w", "Close Tab", "CmdOrCtrl+W"),
+            &P::separator(),
+            &item("p", "Print…", "CmdOrCtrl+P"),
             &P::close_window(Some("Close Window")),
         ]),
         &sub("Edit", &[
@@ -1796,6 +2011,16 @@ fn build_menu() -> muda::Menu {
             &P::separator(),
             &item("tab", "Select Next Tab", "Control+Tab"),
             &item("shift+tab", "Select Previous Tab", "Control+Shift+Tab"),
+            &P::separator(),
+            &item("1", "Select Tab 1", "CmdOrCtrl+1"),
+            &item("2", "Select Tab 2", "CmdOrCtrl+2"),
+            &item("3", "Select Tab 3", "CmdOrCtrl+3"),
+            &item("4", "Select Tab 4", "CmdOrCtrl+4"),
+            &item("5", "Select Tab 5", "CmdOrCtrl+5"),
+            &item("6", "Select Tab 6", "CmdOrCtrl+6"),
+            &item("7", "Select Tab 7", "CmdOrCtrl+7"),
+            &item("8", "Select Tab 8", "CmdOrCtrl+8"),
+            &item("9", "Select Last Tab", "CmdOrCtrl+9"),
         ]),
     ])
     .unwrap();
